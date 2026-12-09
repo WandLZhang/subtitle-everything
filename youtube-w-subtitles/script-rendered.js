@@ -26,7 +26,7 @@
   const ZH = 'zh';                          // caption language prefix to fetch
   const USE_YT_ENGLISH = false;
   const MODEL = 'gemini-3.5-flash-lite', BATCH = 50, CONC = 8;   // pinned and fastest; see script.js
-  const DICT_URL = 'https://storage.googleapis.com/wz-canto-dict/canto-dict.min.json', MAX_WORD = 8;
+  const DICT_URL = 'https://storage.googleapis.com/wz-convo-live-canto-dict/canto-dict.min.json', MAX_WORD = 8;
   const CAP = '.ytp-caption-segment';
 
   const player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');

@@ -21,7 +21,7 @@
 (async () => {
   const KEY = 'YOUR_GEMINI_API_KEY';
   const MODEL = 'gemini-3.5-flash-lite', BATCH = 50, CONC = 8;
-  const DICT_URL = 'https://storage.googleapis.com/wz-canto-dict/canto-dict.min.json', MAX_WORD = 8;
+  const DICT_URL = 'https://storage.googleapis.com/wz-convo-live-canto-dict/canto-dict.min.json', MAX_WORD = 8;
 
   // 1. hook the network and grab a signed timedtext URL for THIS video
   const player = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
