@@ -47,9 +47,8 @@ def build(src_json, out_path):
     print(f"words {len(words)}  headwords {len(entries)}  {len(text.encode('utf-8'))/1e6:.1f} MB")
     print(f"wrote {out_path}")
     print("Publish:")
-    print(f"  gzip -kf {out_path} && gcloud storage cp {out_path}.gz "
-          "gs://wz-convo-live-canto-dict/ja-dict.min.json "
-          "--content-encoding=gzip --content-type=application/json --cache-control='public,max-age=86400'")
+    print(f"  # commit plain {out_path} alongside .nojekyll on the gh-pages branch of WandLZhang/subtitle-everything")
+    print("  # URL: https://wandlzhang.github.io/subtitle-everything/ja-dict.min.json")
 
 
 if __name__ == "__main__":

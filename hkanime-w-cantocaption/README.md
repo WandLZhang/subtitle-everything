@@ -124,25 +124,18 @@ truncates, blank-skipping a bad batch. **Never commit your key** (the file ships
 ## Rebuild the dictionary (one-time; only to refresh source data)
 ```bash
 python build_dict.py canto-dict.min.json           # merge CC-CEDICT + CC-Canto -> JSON
-# one-time public bucket setup (needs storage.publicAccessPrevention + iam.allowedPolicyMemberDomains
-# at Google defaults on the project), then upload — commands are also printed by the script:
-gcloud storage buckets create gs://wz-convo-live-canto-dict --project=wz-convo-live --location=US --uniform-bucket-level-access --no-public-access-prevention
-printf '[{"origin":["*"],"method":["GET","HEAD"],"responseHeader":["Content-Type","Content-Encoding"],"maxAgeSeconds":3600}]' > cors.json
-gcloud storage buckets update gs://wz-convo-live-canto-dict --cors-file=cors.json
-gcloud storage buckets add-iam-policy-binding gs://wz-convo-live-canto-dict --member=allUsers --role=roles/storage.objectViewer
-gzip -kf canto-dict.min.json && gcloud storage cp canto-dict.min.json.gz \
-  gs://wz-convo-live-canto-dict/canto-dict.min.json \
-  --content-encoding=gzip --content-type=application/json --cache-control="public,max-age=86400"
+# Commit plain canto-dict.min.json (and ja-dict.min.json) with .nojekyll on the orphan
+# gh-pages branch of WandLZhang/subtitle-everything. GitHub Pages serves both over HTTPS
+# with automatic gzip compression and Access-Control-Allow-Origin: *.
 ```
-The bucket lives in `wz-convo-live` (the permanent app project, not a workstation project) so
-workstation migrations don't break the dictionary. Host it somewhere long-lived — the installed
-Android apps have the URL compiled in.
+Hosted at `https://wandlzhang.github.io/subtitle-everything/canto-dict.min.json` (and `ja-dict.min.json`)
+on the `gh-pages` branch so `master` stays small and the URL is long-lived for installed Android apps.
 > **Dictionary data:** CC-CEDICT and CC-Canto (© Pleco Software), both **CC-BY-SA 3.0**.
 
 ## Files
 - `bookmarklet.js` — **the one-paste tool** (phrase strip + click-to-sync + hover dictionary + optional English).
 - `overlay.js` · `dict.js` — the tested logic modules (`node overlay.test.js`, `node dict.test.js`).
-- `build_dict.py` — offline dictionary builder (CC-CEDICT + CC-Canto → GCS).
+- `build_dict.py` — offline dictionary builder (CC-CEDICT + CC-Canto → GitHub Pages).
 - `test.html` + `sample.srt` — local harness.
 
 ## Caveats

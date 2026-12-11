@@ -7,15 +7,15 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Tap dictionary. Two public GCS blobs, chosen by listening language:
+ * Tap dictionary. Two public GitHub Pages JSON blobs, chosen by listening language:
  *  - "cn"  (Cantonese + Mandarin): canto-dict, entries {py, jy, d}, both trad+simp keyed.
  *  - "ja"  (Japanese): JMdict, entries {r (kana), d}.
  * Downloaded once, cached, kept in memory for forward-maximal-match segmentation + lookup.
  */
 object Dict {
     const val MAX_WORD = 8
-    private const val CN_URL = "https://storage.googleapis.com/wz-convo-live-canto-dict/canto-dict.min.json"
-    private const val JA_URL = "https://storage.googleapis.com/wz-convo-live-canto-dict/ja-dict.min.json"
+    private const val CN_URL = "https://wandlzhang.github.io/subtitle-everything/canto-dict.min.json"
+    private const val JA_URL = "https://wandlzhang.github.io/subtitle-everything/ja-dict.min.json"
     // versioned cache names so a format change forces a fresh download
     private const val CN_FILE = "canto-dict-bi.json"
     private const val JA_FILE = "ja-dict.json"
