@@ -130,6 +130,11 @@ class GeminiLiveClient(
                     if (code != 1000) {
                         onError("${GeminiLiveProtocol.MODEL_NAME} closed ($code): ${reason.ifBlank { "no reason" }}")
                     }
+                    // 1007 = invalid payload/schema; retrying the same setup won't recover
+                    if (code == 1007) {
+                        running.set(false)
+                        return
+                    }
                     scheduleReconnect(immediate = (code == 1000))
                 }
             }

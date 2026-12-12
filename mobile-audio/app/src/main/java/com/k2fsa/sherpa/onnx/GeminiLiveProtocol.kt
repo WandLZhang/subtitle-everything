@@ -39,7 +39,10 @@ object GeminiLiveProtocol {
     }
 
     fun buildSetupJson(lang: String, resumptionHandle: String? = null): String {
-        val resumption = JSONObject().put("transparent", true)
+        // Gemini Developer API (generativelanguage.googleapis.com) SessionResumptionConfig accepts
+        // only `handle` (empty `{}` on fresh connect). `transparent` is Vertex-only and fails
+        // with WS 1007 on generativelanguage.
+        val resumption = JSONObject()
         if (!resumptionHandle.isNullOrBlank()) {
             resumption.put("handle", resumptionHandle)
         }

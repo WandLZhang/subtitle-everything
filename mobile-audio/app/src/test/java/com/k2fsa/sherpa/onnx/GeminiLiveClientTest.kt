@@ -12,6 +12,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.Assume.assumeTrue
+import java.io.File
 import java.util.Base64
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -26,11 +28,13 @@ class GeminiLiveClientTest {
         assertEquals("TEXT", fresh.getJSONObject("generationConfig").getJSONArray("responseModalities").getString(0))
         val langs = fresh.getJSONObject("inputAudioTranscription").getJSONArray("languageCodes")
         assertEquals(listOf("yue-Hant-HK", "en-US"), listOf(langs.getString(0), langs.getString(1)))
-        assertTrue(fresh.getJSONObject("sessionResumption").getBoolean("transparent"))
+        // generativelanguage.googleapis.com rejects Vertex-only `transparent` with WS 1007
+        assertFalse(fresh.getJSONObject("sessionResumption").has("transparent"))
         assertFalse(fresh.getJSONObject("sessionResumption").has("handle"))
 
         val resumed = JSONObject(GeminiLiveProtocol.buildSetupJson("ja", "handle-xyz")).getJSONObject("setup")
         assertEquals("ja-JP", resumed.getJSONObject("inputAudioTranscription").getJSONArray("languageCodes").getString(0))
+        assertFalse(resumed.getJSONObject("sessionResumption").has("transparent"))
         assertEquals("handle-xyz", resumed.getJSONObject("sessionResumption").getString("handle"))
     }
 
@@ -209,6 +213,56 @@ class GeminiLiveClientTest {
             assertTrue(errors[0].contains("403"))
         } finally {
             server.shutdown()
+        }
+    }
+
+    @Test
+    fun liveSmokeTestAgainstRealGenerativeLanguageEndpoint() {
+        val key = System.getenv("GEMINI_LIVE_TEST_KEY").orEmpty().trim()
+        val wavPath = System.getenv("GEMINI_LIVE_TEST_WAV").orEmpty().trim()
+        assumeTrue("Set GEMINI_LIVE_TEST_KEY and GEMINI_LIVE_TEST_WAV to run live test", key.isNotEmpty() && wavPath.isNotEmpty())
+        val wav = File(wavPath).readBytes()
+        // Strip standard 44-byte WAV header -> raw 16 kHz mono 16-bit LE PCM
+        val pcm = wav.copyOfRange(44, wav.size)
+
+        val interims = CopyOnWriteArrayList<String>()
+        val finals = CopyOnWriteArrayList<String>()
+        val errors = CopyOnWriteArrayList<String>()
+        val finalLatch = CountDownLatch(1)
+
+        val client = GeminiLiveClient.forApiKey(
+            apiKey = key,
+            lang = "yue",
+            onInterim = { interims.add(it) },
+            onFinal = { finals.add(it); finalLatch.countDown() },
+            onStatus = {},
+            onError = { errors.add(it) },
+        )
+        client.start()
+        try {
+            val deadline = System.currentTimeMillis() + 8_000
+            while (!client.isReady() && System.currentTimeMillis() < deadline) Thread.sleep(20)
+            assertTrue("setupComplete timed out; errors=$errors", client.isReady())
+
+            var offset = 0
+            while (offset < pcm.size) {
+                val end = minOf(offset + 3200, pcm.size)
+                assertTrue(client.sendPcm(pcm.copyOfRange(offset, end)))
+                offset = end
+                Thread.sleep(80)
+            }
+            // Send 1.2 s of silence so server VAD finalizes cleanly
+            val silence = ByteArray(3200)
+            repeat(12) {
+                client.sendPcm(silence)
+                Thread.sleep(80)
+            }
+            assertTrue("final transcript timed out; interims=$interims errors=$errors", finalLatch.await(8, TimeUnit.SECONDS))
+            assertTrue("unexpected errors: $errors", errors.isEmpty())
+            assertTrue("expected interims, got none", interims.isNotEmpty())
+            assertTrue("expected Spotify in final: $finals", finals.any { it.contains("Spotify") })
+        } finally {
+            client.stop()
         }
     }
 }
