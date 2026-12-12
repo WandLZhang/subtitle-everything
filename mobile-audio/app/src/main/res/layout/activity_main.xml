@@ -87,6 +87,33 @@
                 android:text="日本語" />
         </RadioGroup>
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Transcription engine"
+            android:paddingTop="4dp" />
+
+        <RadioGroup
+            android:id="@+id/engine_group"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingBottom="8dp">
+
+            <RadioButton
+                android:id="@+id/engine_local"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:checked="true"
+                android:text="On-device (SenseVoice · free, offline)" />
+
+            <RadioButton
+                android:id="@+id/engine_gemini"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Cloud live (Gemini Transcribe Live 1 · needs key)" />
+        </RadioGroup>
+
         <CheckBox
             android:id="@+id/english_enabled"
             android:layout_width="match_parent"

@@ -34,6 +34,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var langYue: RadioButton
     private lateinit var langZh: RadioButton
     private lateinit var langJa: RadioButton
+    private lateinit var engineLocal: RadioButton
+    private lateinit var engineGemini: RadioButton
     private lateinit var sessionsContainer: LinearLayout
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
@@ -62,6 +64,8 @@ class MainActivity : AppCompatActivity() {
         langYue = findViewById(R.id.lang_yue)
         langZh = findViewById(R.id.lang_zh)
         langJa = findViewById(R.id.lang_ja)
+        engineLocal = findViewById(R.id.engine_local)
+        engineGemini = findViewById(R.id.engine_gemini)
 
         keyEdit.setText(Prefs.geminiKey(this))
         englishCheck.isChecked = Prefs.english(this)
@@ -71,6 +75,7 @@ class MainActivity : AppCompatActivity() {
             "ja" -> langJa.isChecked = true
             else -> langYue.isChecked = true
         }
+        if (Prefs.engine(this) == "gemini") engineGemini.isChecked = true else engineLocal.isChecked = true
 
         findViewById<Button>(R.id.start_button).setOnClickListener { startCaptions() }
         findViewById<Button>(R.id.stop_button).setOnClickListener { stopCaptions() }
@@ -84,6 +89,7 @@ class MainActivity : AppCompatActivity() {
         Prefs.setEnglish(this, englishCheck.isChecked)
         Prefs.setReading(this, if (pinyinRadio.isChecked) "pinyin" else "jyut")
         Prefs.setLang(this, when { langZh.isChecked -> "zh"; langJa.isChecked -> "ja"; else -> "yue" })
+        Prefs.setEngine(this, if (engineGemini.isChecked) "gemini" else "local")
     }
 
     private fun requestBasicPermissions() {
@@ -100,6 +106,15 @@ class MainActivity : AppCompatActivity() {
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
             )
             status.text = "Grant 'Display over other apps', then tap Start captions again."
+            return
+        }
+        if (Prefs.engine(this) == "gemini") {
+            if (Prefs.geminiKey(this).isBlank()) {
+                status.text = "Paste a Gemini API key first (or switch to On-device)."
+                return
+            }
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projLauncher.launch(mpm.createScreenCaptureIntent())
             return
         }
         status.text = "Preparing models (first run downloads ~230 MB over Wi-Fi)…"

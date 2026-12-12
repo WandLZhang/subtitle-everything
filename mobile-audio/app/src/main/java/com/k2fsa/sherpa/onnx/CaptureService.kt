@@ -55,9 +55,11 @@ class CaptureService : Service() {
     private var overlay: CaptionOverlay? = null
     private var vad: Vad? = null
     private var asr: OfflineRecognizer? = null
+    private var liveClient: GeminiLiveClient? = null
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var capturing = false
     private var lang = "yue"   // yue | zh | ja
+    private var useGemini = false
 
     private val finalQueue = LinkedBlockingQueue<FloatArray>()
     @Volatile private var pendingPartial: FloatArray? = null
@@ -82,8 +84,9 @@ class CaptureService : Service() {
             override fun onStop() { stopEverything() }
         }, Handler(Looper.getMainLooper()))
 
+        val startingMsg = if (Prefs.engine(this) == "gemini") "Connecting to Gemini Live…" else "Loading models…"
         overlay = CaptionOverlay(this).also {
-            it.setReading(Prefs.reading(this)); it.show(); it.message("Loading models…")
+            it.setReading(Prefs.reading(this)); it.show(); it.message(startingMsg)
         }
         running = true
         sessionFile = Sessions.fileFor(this, System.currentTimeMillis().toString())
@@ -111,9 +114,28 @@ class CaptureService : Service() {
     private fun initAndRun() {
         try {
             lang = Prefs.lang(this)
+            useGemini = Prefs.engine(this) == "gemini"
             overlay?.setLang(lang)
             Dict.loadFor(this, lang)
             if (lang == "ja") JaAnalyzer.warmup()
+            if (useGemini) {
+                val key = Prefs.geminiKey(this)
+                if (key.isBlank()) {
+                    overlay?.message("Missing Gemini API key.")
+                    return
+                }
+                liveClient = GeminiLiveClient.forApiKey(
+                    apiKey = key,
+                    lang = lang,
+                    onInterim = { txt -> showPartial(txt) },
+                    onFinal = { txt -> onFinal(txt) },
+                    onStatus = { msg -> overlay?.message(msg) },
+                    onError = { err -> Log.e(TAG, err); overlay?.message(err) },
+                    log = { msg -> Log.i(TAG, "[gemini-live] $msg") },
+                )
+                startCapture()
+                return
+            }
             val p = ModelStore.paths(this)
             vad = Vad(
                 assetManager = null,
@@ -164,9 +186,28 @@ class CaptureService : Service() {
             .build()
         record?.startRecording()
         capturing = true
-        overlay?.message("Listening… play some audio.")
-        thread(name = "reader") { readerLoop() }
-        thread(name = "decoder") { decoderLoop() }
+        if (useGemini) {
+            liveClient?.start()
+            thread(name = "gemini-reader") { geminiReaderLoop() }
+        } else {
+            overlay?.message("Listening… play some audio.")
+            thread(name = "reader") { readerLoop() }
+            thread(name = "decoder") { decoderLoop() }
+        }
+    }
+
+    private fun geminiReaderLoop() {
+        val r = record ?: return
+        // 100 ms chunks at 16 kHz mono 16-bit PCM (1,600 samples = 3,200 bytes)
+        val buf = ShortArray(1600)
+        while (capturing) {
+            val n = r.read(buf, 0, buf.size)
+            if (n <= 0) continue
+            val client = liveClient ?: break
+            if (client.isReady()) {
+                client.sendPcm(GeminiLiveProtocol.shortsToPcm16Le(buf, n))
+            }
+        }
     }
 
     private fun flatten(chunks: List<FloatArray>): FloatArray {
@@ -217,11 +258,13 @@ class CaptureService : Service() {
             val p = pendingPartial ?: continue
             pendingPartial = null
             val txt = decode(a, p)
-            if (txt.isNotBlank()) {
-                val d = toDisplay(txt)
-                if (lang == "ja") overlay?.partialSegs(JaAnalyzer.analyze(d)) else overlay?.partial(d)
-            }
+            if (txt.isNotBlank()) showPartial(txt)
         }
+    }
+
+    private fun showPartial(raw: String) {
+        val d = toDisplay(raw)
+        if (lang == "ja") overlay?.partialSegs(JaAnalyzer.analyze(d)) else overlay?.partial(d)
     }
 
     private fun onFinal(raw: String) {
@@ -244,9 +287,10 @@ class CaptureService : Service() {
         }
     }
 
-    // Cantonese → HK traditional for display + dict hits; Mandarin/Japanese shown as-is.
+    // SenseVoice outputs simplified Chinese, so Cantonese needs OpenCC s2t. Gemini Live already
+    // outputs native HK traditional (with `係` intact), so pass it straight through.
     private fun toDisplay(s: String): String =
-        if (lang == "yue") try { ZhConverterUtil.toTraditional(s) } catch (e: Exception) { s } else s
+        if (!useGemini && lang == "yue") try { ZhConverterUtil.toTraditional(s) } catch (e: Exception) { s } else s
 
     private fun decode(a: OfflineRecognizer, samples: FloatArray): String {
         val s = a.createStream()
@@ -276,6 +320,8 @@ class CaptureService : Service() {
         capturing = false
         running = false
         writeTranscript()
+        try { liveClient?.stop() } catch (_: Exception) {}
+        liveClient = null
         try { record?.stop(); record?.release() } catch (e: Exception) {}
         record = null
         try { projection?.stop() } catch (e: Exception) {}
@@ -290,6 +336,8 @@ class CaptureService : Service() {
     override fun onDestroy() {
         capturing = false
         running = false
+        try { liveClient?.stop() } catch (_: Exception) {}
+        liveClient = null
         scope.cancel()
         super.onDestroy()
     }

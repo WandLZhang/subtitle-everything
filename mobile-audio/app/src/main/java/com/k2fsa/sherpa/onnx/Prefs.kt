@@ -20,4 +20,8 @@ object Prefs {
     // listening language: "yue" (Cantonese), "zh" (Mandarin), "ja" (Japanese)
     fun lang(c: Context): String = sp(c).getString("lang", "yue")!!
     fun setLang(c: Context, v: String) = sp(c).edit().putString("lang", v).apply()
+
+    // transcription engine: "local" (on-device SenseVoice) or "gemini" (Gemini Transcribe Live 1)
+    fun engine(c: Context): String = sp(c).getString("engine", "local")!!
+    fun setEngine(c: Context, v: String) = sp(c).edit().putString("engine", v).apply()
 }

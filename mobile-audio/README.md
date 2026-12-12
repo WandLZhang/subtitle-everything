@@ -33,7 +33,8 @@ Requires Android 10+ (arm64); built for the Pixel 7a (Android 16).
 same public GCS blob as the webplayer tool. English (optional) is **Gemini flash-lite**.
 
 ## Settings
-- **Gemini API key** — enables the English line ([AI Studio key](https://aistudio.google.com/apikey)); stored locally, never leaves the device except to Google.
+- **Transcription engine** — **On-device (SenseVoice)** is the free offline default; **Cloud live (Gemini Transcribe Live 1)** streams word-by-word captions over WebSocket directly from your Gemini API key (native HK traditional, fixes `系`, handles English code-switching, auto-resumes past 10 min).
+- **Gemini API key** — enables the English line and/or Cloud live captions ([AI Studio key](https://aistudio.google.com/apikey)); stored locally, never leaves the device except to Google.
 - **Show English translation** — on/off.
 - **Reading** — Jyutping (default) or Pinyin.
 
