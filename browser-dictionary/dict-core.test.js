@@ -2,7 +2,7 @@
 // Covers the three helpers inherited from hkanime-w-cantocaption/dict.js plus the two ported from
 // the Android app: tone marks (Pinyin.kt) and the reading fallback chain (Dict.kt).
 const assert = require('assert');
-const { isCJK, toneColor, fwdMatch, accent, accentAll, syllables, readingFor, attach, lookupIn } = require('./dict-core.js');
+const { isCJK, toneColor, fwdMatch, accent, accentAll, syllables, readingFor, attach, lookupIn, extractSentence } = require('./dict-core.js');
 
 // ---- isCJK ----
 assert.strictEqual(isCJK('喜'), true, '喜 is CJK');
@@ -144,4 +144,139 @@ assert.strictEqual(doc.listeners.length, first, 'attach re-arms after a rewrite 
 attach(doc, {});
 assert.strictEqual(doc.listeners.length, first, 'and does not stack duplicates on the new body either');
 
-console.log('PASS — isCJK / toneColor / fwdMatch / accent / syllables / readingFor / lookupIn / attach re-arm all OK');
+// ---- extractSentence: containing sentence around hovered index ----
+assert.strictEqual(
+  extractSentence('第一句。我在沉沦的时候暴饮暴食！第三句', 6),
+  '我在沉沦的时候暴饮暴食！',
+  'splits cleanly on Chinese sentence punctuation',
+);
+assert.strictEqual(
+  extractSentence('我在沉沦的时候暴饮暴食', 2),
+  '我在沉沦的时候暴饮暴食',
+  'returns full single-sentence subtitle unchanged',
+);
+
+// ---- fullscreen mount, borderless tooltip, click-to-pin button & `a` hotkey ----
+function richFakeDoc(textContent, attrs) {
+  function mkEl(tag) {
+    const el = {
+      tagName: String(tag || 'div').toUpperCase(),
+      style: {},
+      children: [],
+      listeners: {},
+      isConnected: true,
+      parentNode: null,
+      textContent: '',
+      attributes: {},
+      dataset: {},
+      appendChild(c) {
+        if (c.parentNode && c.parentNode.children) {
+          c.parentNode.children = c.parentNode.children.filter(x => x !== c);
+        }
+        c.parentNode = this;
+        this.children.push(c);
+        return c;
+      },
+      removeChild(c) {
+        this.children = this.children.filter(x => x !== c);
+        c.parentNode = null;
+      },
+      get firstChild() { return this.children[0] || null; },
+      addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); },
+      dispatch(type, ev) { for (const fn of (this.listeners[type] || [])) fn(ev || { preventDefault() {}, stopPropagation() {} }); },
+      getAttribute(k) { return this.attributes[k] || null; },
+      closest(sel) {
+        let cur = this;
+        while (cur) {
+          if (sel === '[data-bd-sentence]' && cur.attributes['data-bd-sentence']) return cur;
+          if (sel === '#bd-pop' && cur.id === 'bd-pop') return cur;
+          cur = cur.parentNode;
+        }
+        return null;
+      },
+      contains(target) {
+        if (target === this) return true;
+        return this.children.some(c => c.contains && c.contains(target));
+      },
+      get offsetWidth() { return 160; },
+      get offsetHeight() { return 80; },
+    };
+    return el;
+  }
+  const span = mkEl('div');
+  span.attributes = Object.assign({}, attrs || {});
+  const textNode = { nodeType: 3, nodeValue: textContent, parentElement: span, parentNode: span };
+  const fsEl = mkEl('div');
+  const body = mkEl('body');
+  const docObj = {
+    body,
+    documentElement: body,
+    fullscreenElement: fsEl,
+    title: 'The Idle Beauty - YouTube',
+    defaultView: { innerWidth: 1280, innerHeight: 720, location: { href: 'https://www.youtube.com/watch?v=3alTg3i7sw0' } },
+    listeners: [],
+    createElement: mkEl,
+    createRange() {
+      return { setStart() {}, setEnd() {}, getBoundingClientRect() { return { left: 10, right: 30 }; } };
+    },
+    caretRangeFromPoint() { return { startContainer: textNode, startOffset: 2 }; },
+    addEventListener(type, fn, cap) { this.listeners.push({ type, fn, cap }); },
+    removeEventListener(type, fn, cap) { this.listeners = this.listeners.filter(l => !(l.type === type && l.fn === fn && l.cap === cap)); },
+    fire(type, ev) { for (const l of this.listeners) if (l.type === type) l.fn(ev); },
+  };
+  return { doc: docObj, fsEl, textNode, span };
+}
+
+(async () => {
+  const savedCalls = [];
+  const { doc: rdoc, fsEl, span } = richFakeDoc('我在沉沦的时候暴饮暴食', {
+    'data-bd-sentence': '我在沉沦的时候暴饮暴食',
+    'data-bd-translation': 'I binged on food while sinking into despair.',
+    'data-bd-lang': 'mandarin',
+  });
+  attach(rdoc, {
+    getMode: () => 'py',
+    lookup: async () => ({
+      word: '沉沦',
+      entries: [{ py: 'chen2 lun2', jy: 'cam4 leon4', d: ['to sink into'] }],
+      chars: {},
+    }),
+    saveWord: async payload => {
+      savedCalls.push(payload);
+      return { ok: true, created: true };
+    },
+  });
+
+  // Hover word -> mounts popup in fullscreenElement with borderless style and save button
+  rdoc.fire('mousemove', { clientX: 20, clientY: 20, target: span });
+  await new Promise(r => setTimeout(r, 10));
+  const pop = fsEl.children.find(c => c.id === 'bd-pop');
+  assert.ok(pop, 'popup mounts inside fullscreenElement when fullscreen is active');
+  assert.ok(!String(pop.style.cssText || '').includes('border:1px'), 'popup has no border');
+
+  // Press `a` hotkey while hovering -> saves word + original subtitle sentence + translation + URL
+  rdoc.fire('keydown', { key: 'a', target: span, preventDefault() {}, stopPropagation() {} });
+  await new Promise(r => setTimeout(r, 10));
+  assert.strictEqual(savedCalls.length, 1, 'pressing a saves hovered word');
+  assert.strictEqual(savedCalls[0].word, '沉沦');
+  assert.strictEqual(savedCalls[0].language, 'mandarin');
+  assert.strictEqual(savedCalls[0].sentence, '我在沉沦的时候暴饮暴食');
+  assert.strictEqual(savedCalls[0].translation, 'I binged on food while sinking into despair.');
+  assert.strictEqual(savedCalls[0].sourceUrl, 'https://www.youtube.com/watch?v=3alTg3i7sw0');
+
+  // Click hovered word -> pins tooltip open with pointerEvents=auto; clicking button saves again
+  rdoc.fire('click', { clientX: 20, clientY: 20, target: span, preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(pop.style.pointerEvents, 'auto', 'clicking word pins tooltip so button is clickable');
+  const findBtn = el => el.tagName === 'BUTTON' ? el : (el.children || []).map(findBtn).find(Boolean);
+  const btn = findBtn(pop);
+  assert.ok(btn, 'tooltip contains a save button');
+  btn.dispatch('click');
+  await new Promise(r => setTimeout(r, 10));
+  assert.strictEqual(savedCalls.length, 2, 'clicking tooltip button calls saveWord');
+  assert.ok(btn.textContent.includes('Saved'), 'button updates to Saved confirmation');
+
+  console.log('PASS — isCJK / toneColor / fwdMatch / accent / syllables / readingFor / lookupIn / attach re-arm / extractSentence / fullscreen save all OK');
+})().catch(err => {
+  console.error(err);
+  process.exit(1);
+});

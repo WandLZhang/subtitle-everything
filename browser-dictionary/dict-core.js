@@ -138,6 +138,27 @@
     return { word: m.word, entries: m.entries, chars };
   }
 
+  /** Extract the sentence containing `index` from a text node, capped sensibly for long paragraphs. */
+  function extractSentence(text, index) {
+    const s = String(text || '');
+    if (!s.trim()) return '';
+    const idx = Math.max(0, Math.min(s.length - 1, index || 0));
+    const stops = '。！？!?\n';
+    let start = idx;
+    while (start > 0 && !stops.includes(s.charAt(start - 1))) start--;
+    let end = idx + 1;
+    while (end < s.length && !stops.includes(s.charAt(end))) end++;
+    if (end < s.length && s.charAt(end) !== '\n') end++;
+    let out = s.slice(start, end).trim();
+    if (out.length > 180) {
+      const rel = idx - start;
+      const a = Math.max(0, rel - 80);
+      const b = Math.min(out.length, a + 160);
+      out = out.slice(a, b).trim();
+    }
+    return out;
+  }
+
   // ---------------------------------- browser ----------------------------------
   // Defined unconditionally, exported at the bottom, so the Node test can drive attach() against a
   // fake document. Nothing here touches a real DOM or the network until attach() is called.
@@ -172,19 +193,86 @@
     const setMode = o.setMode || (() => {});
     const isEnabled = o.isEnabled || (() => true);
     const lookup = o.lookup || (() => Promise.resolve(null));
+    const saveWord = typeof o.saveWord === 'function' ? o.saveWord : null;
 
-    let pop = null, last = null, pending = 0;
+    let pop = null, last = null, pending = 0, pinned = false, hideTimer = null, saveBtn = null;
+
+    function mountTarget() {
+      return doc.fullscreenElement || doc.webkitFullscreenElement || doc.body || doc.documentElement;
+    }
 
     function ensurePop() {
-      if (pop && pop.isConnected) return pop;
-      pop = doc.createElement('div');
-      pop.id = "bd-pop";
-      pop.style.cssText = 'position:fixed;z-index:2147483647;max-width:360px;padding:9px 12px;' +
-        'border-radius:8px;background:rgba(17,19,23,.97);color:#e8eaed;font-size:14px;line-height:1.45;' +
-        'pointer-events:none;box-shadow:0 6px 22px rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.12);' +
-        'display:none;text-align:left;font-family:' + FONT;
-      (doc.body || doc.documentElement).appendChild(pop);
+      const host = mountTarget();
+      if (!pop || !pop.isConnected) {
+        pop = doc.createElement('div');
+        pop.id = 'bd-pop';
+        pop.style.cssText = 'position:fixed;z-index:2147483647;max-width:360px;padding:10px 13px;' +
+          'border-radius:12px;background:rgba(17,19,23,.96);color:#e8eaed;font-size:14px;line-height:1.45;' +
+          'pointer-events:' + (saveWord ? 'auto' : 'none') + ';box-shadow:0 10px 28px rgba(0,0,0,.55);' +
+          'border:0;display:none;text-align:left;font-family:' + FONT;
+        if (pop.addEventListener) {
+          pop.addEventListener('mouseenter', () => { clearTimeout(hideTimer); });
+          pop.addEventListener('mouseleave', () => { if (!pinned) scheduleHide(); });
+        }
+      }
+      if (host && pop.parentNode !== host) host.appendChild(pop);
       return pop;
+    }
+
+    function contextFor(node, index) {
+      const parent = node && (node.parentElement || node.parentNode);
+      const tagged = parent && typeof parent.closest === 'function' ? parent.closest('[data-bd-sentence]') : null;
+      const mode = getMode();
+      const attrLang = tagged && tagged.getAttribute('data-bd-lang');
+      const language = attrLang === 'mandarin' || attrLang === 'cantonese'
+        ? attrLang
+        : (mode === 'py' ? 'mandarin' : 'cantonese');
+      const sentence = (tagged && tagged.getAttribute('data-bd-sentence'))
+        || extractSentence((node && node.nodeValue) || '', index);
+      const translation = (tagged && tagged.getAttribute('data-bd-translation')) || '';
+      const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+      const sourceUrl = (win && win.location && win.location.href) || '';
+      const sourceTitle = doc.title || '';
+      return { language, sentence, translation, sourceUrl, sourceTitle };
+    }
+
+    function setBtnState(btn, label, tone) {
+      if (!btn) return;
+      btn.textContent = label;
+      if (tone === 'ok') {
+        btn.style.background = 'rgba(108,208,127,.20)';
+        btn.style.color = '#6cd07f';
+      } else if (tone === 'err') {
+        btn.style.background = 'rgba(242,128,122,.20)';
+        btn.style.color = '#f2807a';
+      } else {
+        btn.style.background = 'rgba(127,215,255,.18)';
+        btn.style.color = '#7fd7ff';
+      }
+    }
+
+    async function triggerSave(m, btn) {
+      if (!saveWord || !m) return;
+      const ctx = m.ctx || {};
+      const payload = {
+        word: m.word,
+        language: ctx.language || (getMode() === 'py' ? 'mandarin' : 'cantonese'),
+        sentence: ctx.sentence || '',
+        translation: ctx.translation || '',
+        sourceUrl: ctx.sourceUrl || '',
+        sourceTitle: ctx.sourceTitle || '',
+      };
+      setBtnState(btn, 'Saving…', 'idle');
+      try {
+        const res = await saveWord(payload);
+        if (res && res.ok) {
+          setBtnState(btn, res.created === false ? 'Updated ✓' : 'Saved ✓', 'ok');
+        } else {
+          setBtnState(btn, (res && res.error) || 'Failed', 'err');
+        }
+      } catch (e) {
+        setBtnState(btn, 'Failed', 'err');
+      }
     }
 
     // Built from DOM nodes rather than innerHTML: sites with a Trusted Types policy (YouTube, and
@@ -225,15 +313,34 @@
       }
 
       const foot = doc.createElement('div');
-      foot.textContent = (mode === 'py' ? 'pinyin' : 'jyutping') + ' · press r to switch';
-      foot.style.cssText = 'margin-top:5px;font-size:11px;color:#7b8087';
+      foot.style.cssText = 'margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;color:#7b8087';
+      const hint = doc.createElement('span');
+      hint.textContent = (mode === 'py' ? 'pinyin' : 'jyutping') + (saveWord ? ' · r switch · a save' : ' · press r to switch');
+      foot.appendChild(hint);
+
+      saveBtn = null;
+      if (saveWord) {
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.style.cssText = 'border:0;border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer;line-height:1.2;font-family:' + FONT;
+        setBtnState(btn, '+ Convo Live', 'idle');
+        btn.addEventListener('click', ev => {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          void triggerSave(m, btn);
+        });
+        saveBtn = btn;
+        foot.appendChild(btn);
+      }
+
       p.appendChild(foot);
+      p.style.pointerEvents = (saveWord || pinned) ? 'auto' : 'none';
       p.style.display = 'block';
     }
 
     function place(x, y) {
       const p = ensurePop();
-      const w = p.offsetWidth, h = p.offsetHeight, pad = 14;
+      const w = p.offsetWidth, h = p.offsetHeight, pad = 10;
       const vw = (doc.defaultView || window).innerWidth, vh = (doc.defaultView || window).innerHeight;
       let nx = x + pad, ny = y + pad;
       if (nx + w > vw) nx = x - w - pad;
@@ -242,7 +349,19 @@
       p.style.top = Math.max(4, ny) + 'px';
     }
 
-    function hide() { if (pop) pop.style.display = 'none'; last = null; }
+    function hide() {
+      clearTimeout(hideTimer);
+      pinned = false;
+      if (pop) pop.style.display = 'none';
+      last = null;
+      saveBtn = null;
+    }
+
+    function scheduleHide() {
+      clearTimeout(hideTimer);
+      if (!saveWord) return hide();
+      hideTimer = setTimeout(() => { if (!pinned) hide(); }, 220);
+    }
 
     function caret(x, y) {                               // Chrome vs Firefox
       if (doc.caretRangeFromPoint) { const r = doc.caretRangeFromPoint(x, y); return r && { node: r.startContainer, off: r.startOffset }; }
@@ -266,49 +385,90 @@
 
     function onMove(ev) {
       if (!isEnabled()) return hide();
+      if (pinned) return;
+      if (pop && ev.target && typeof pop.contains === 'function' && pop.contains(ev.target)) {
+        clearTimeout(hideTimer);
+        return;
+      }
       const c = caret(ev.clientX, ev.clientY);
-      if (!c || !c.node || c.node.nodeType !== 3) return hide();
+      if (!c || !c.node || c.node.nodeType !== 3) return scheduleHide();
       const text = c.node.nodeValue || '';
       const i = hitChar(c.node, c.off, ev.clientX);
-      if (!isCJK(text.charAt(i))) return hide();
+      if (!isCJK(text.charAt(i))) return scheduleHide();
+      clearTimeout(hideTimer);
       const slice = text.substr(i, MAX_WORD);
       const x = ev.clientX, y = ev.clientY;
-      if (last && last.slice === slice) return place(x, y);   // same word, just follow the cursor
+      if (last && last.slice === slice) {
+        last.ctx = contextFor(c.node, i);
+        return place(x, y);   // same word, just follow the cursor
+      }
+      const ctx = contextFor(c.node, i);
       const token = ++pending;
       lookup(slice).then(m => {
         if (token !== pending) return;                        // a newer hover already won
         if (!m) return hide();
         m.slice = slice;
+        m.ctx = ctx;
         last = m;
         render(m);
         place(x, y);
       });
     }
 
+    function onClick(ev) {
+      if (!isEnabled()) return;
+      if (pop && ev.target && typeof pop.contains === 'function' && pop.contains(ev.target)) return;
+      if (pinned) {
+        hide();
+        return;
+      }
+      if (saveWord && last && pop && pop.style.display === 'block') {
+        const c = caret(ev.clientX, ev.clientY);
+        if (c && c.node && c.node.nodeType === 3) {
+          const text = c.node.nodeValue || '';
+          const i = hitChar(c.node, c.off, ev.clientX);
+          if (isCJK(text.charAt(i))) {
+            clearTimeout(hideTimer);
+            pinned = true;
+            pop.style.pointerEvents = 'auto';
+          }
+        }
+      }
+    }
+
     function onKey(ev) {
       if (!isEnabled()) return;
-      if (ev.key !== 'r' || ev.metaKey || ev.ctrlKey || ev.altKey) return;
-      // never steal `r` from somewhere the user is typing — this runs on every page, all day
+      if (ev.key === 'Escape' && pinned) { hide(); return; }
+      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      // never steal keys from somewhere the user is typing — this runs on every page, all day
       const t = ev.target, tag = t && t.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || (t && t.isContentEditable)) return;
-      setMode(getMode() === 'py' ? 'jy' : 'py');
-      if (last) render(last);
+      if (ev.key === 'r') {
+        setMode(getMode() === 'py' ? 'jy' : 'py');
+        if (last) render(last);
+      } else if (ev.key === 'a' && saveWord && last && pop && pop.style.display === 'block') {
+        if (ev.preventDefault) ev.preventDefault();
+        void triggerSave(last, saveBtn);
+      }
     }
 
     doc.addEventListener('mousemove', onMove, true);
-    doc.addEventListener('mouseleave', hide, true);
+    doc.addEventListener('mouseleave', scheduleHide, true);
+    doc.addEventListener('click', onClick, true);
     doc.addEventListener('keydown', onKey, true);
 
     // Named so a re-attach can drop them. After a document.write they are already dead, but a
     // single-page app that swaps <body> without a rewrite would otherwise stack duplicates.
     doc.__bdOff = () => {
+      clearTimeout(hideTimer);
       doc.removeEventListener('mousemove', onMove, true);
-      doc.removeEventListener('mouseleave', hide, true);
+      doc.removeEventListener('mouseleave', scheduleHide, true);
+      doc.removeEventListener('click', onClick, true);
       doc.removeEventListener('keydown', onKey, true);
     };
   }
 
-  const API = { attach, lookupIn, isCJK, toneColor, fwdMatch, accent, accentAll, syllables, readingFor, MAX_WORD, DICT_URL };
+  const API = { attach, lookupIn, extractSentence, isCJK, toneColor, fwdMatch, accent, accentAll, syllables, readingFor, MAX_WORD, DICT_URL };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else globalThis.BrowserDict = API;
 })();
