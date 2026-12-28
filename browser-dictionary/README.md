@@ -30,9 +30,12 @@ the steps there, or see [Making it sync](#making-it-sync).
 
 | | |
 |---|---|
-| **Hover** a Chinese word | popup with reading + up to 5 definitions |
+| **Hover** a Chinese word | popup with reading + up to 5 definitions + **+ Convo Live** button |
 | **`r`** | switch jyutping ⇄ pinyin (ignored while you are typing in a field) |
-| **Toolbar button** | turn the whole thing off / on; `off` badge when disabled |
+| **`a`** (or click **+ Convo Live**) | save the hovered word + its original sentence + URL to `chinese-convo-live` for immediate practice |
+| **Click** a hovered word | pin the popup open so you can click **+ Convo Live** (click outside or press `Esc` to close) |
+| **YouTube auto subtitles** | automatically overlays Chinese + Gemini English subtitles on Chinese YouTube videos (no DevTools pasting); configure Gemini key and Convo Live endpoint/token in the toolbar popup |
+| **Toolbar button** | toggle dictionary / YouTube subtitles, set keys in local storage, and run frame diagnosis |
 
 Readings are coloured by tone. Jyutping keeps its **digits** — that is jyutping's standard notation,
 it has no diacritic convention, and Cantonese's six tones do not map onto the four pinyin marks.

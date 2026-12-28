@@ -1,28 +1,49 @@
-// browser-dictionary — toolbar popup: the on/off + reading controls, and a self-diagnosis.
-//
-// The diagnosis exists because every failure mode of this extension is SILENT. A frame the content
-// script never reached, a document rewritten out from under it, and a dictionary fetch refused by
-// the host page's CSP all look identical from the page: you hover, and nothing happens. This reports
-// which of the three it is without anyone opening a console.
+// browser-dictionary — toolbar popup: controls, settings, and frame self-diagnosis.
 const MODE_KEY = 'canto-dict-reading';
 const ON_KEY = 'browser-dict-enabled';
+const YT_ON_KEY = 'browser-dict-yt-enabled';
+const GEMINI_KEY = 'bd-gemini-key';
+const CONVO_URL_KEY = 'bd-convo-url';
+const CONVO_TOKEN_KEY = 'bd-convo-token';
 
 const $ = id => document.getElementById(id);
 const set = (el, text, cls) => { el.textContent = text; el.className = cls || ''; };
 
-// ---- controls ----
-chrome.storage.local.get([MODE_KEY, ON_KEY], r => {
-  $('on').checked = r[ON_KEY] !== false;
-  const mode = r[MODE_KEY] === 'py' ? 'py' : 'jy';
-  $(mode).checked = true;
-});
+// ---- controls & settings ----
+chrome.storage.local.get(
+  [MODE_KEY, ON_KEY, YT_ON_KEY, GEMINI_KEY, CONVO_URL_KEY, CONVO_TOKEN_KEY],
+  r => {
+    $('on').checked = r[ON_KEY] !== false;
+    $('yt-on').checked = r[YT_ON_KEY] !== false;
+    const mode = r[MODE_KEY] === 'py' ? 'py' : 'jy';
+    $(mode).checked = true;
+    $('gemini-key').value = r[GEMINI_KEY] || '';
+    $('convo-url').value = r[CONVO_URL_KEY] || '';
+    $('convo-token').value = r[CONVO_TOKEN_KEY] || '';
+  },
+);
 
 $('on').addEventListener('change', e => chrome.storage.local.set({ [ON_KEY]: e.target.checked }));
+$('yt-on').addEventListener('change', e => chrome.storage.local.set({ [YT_ON_KEY]: e.target.checked }));
 for (const id of ['jy', 'py']) {
   $(id).addEventListener('change', e => { if (e.target.checked) chrome.storage.local.set({ [MODE_KEY]: id }); });
 }
 
-// ---- is the dictionary reachable from the service worker? ----
+$('save-cfg').addEventListener('click', () => {
+  chrome.storage.local.set(
+    {
+      [GEMINI_KEY]: $('gemini-key').value.trim(),
+      [CONVO_URL_KEY]: $('convo-url').value.trim(),
+      [CONVO_TOKEN_KEY]: $('convo-token').value.trim(),
+    },
+    () => {
+      set($('cfg-status'), 'Saved', 'ok');
+      setTimeout(() => set($('cfg-status'), '', 'hint'), 1800);
+    },
+  );
+});
+
+// ---- dictionary status ----
 chrome.runtime.sendMessage({ type: 'bd-status' }, r => {
   if (chrome.runtime.lastError) return set($('dict'), 'service worker not responding', 'bad');
   if (!r) return set($('dict'), 'no reply from service worker', 'bad');
@@ -30,9 +51,7 @@ chrome.runtime.sendMessage({ type: 'bd-status' }, r => {
   set($('dict'), `ready · ${r.count.toLocaleString()} words`, 'ok');
 });
 
-// ---- which frames of the current tab is the hover popup actually running in? ----
-// Runs in the extension's ISOLATED world, the same world as the content scripts, so it can read the
-// marker attach() leaves on the body.
+// ---- frame self-diagnosis ----
 function probe() {
   return {
     url: location.href,
@@ -41,11 +60,6 @@ function probe() {
   };
 }
 
-// Enumerate frames with webNavigation rather than relying on executeScript's allFrames. allFrames
-// only reports frames it could actually inject into, so a frame Chrome REFUSES to inject into simply
-// vanishes from the results — which once made this read "1 of 1 attached" on a tab full of webviews.
-// A frame we cannot reach is the single most useful thing this panel can tell you, so it must be
-// impossible for one to go unlisted.
 chrome.tabs.query({ active: true, currentWindow: true }, async tabs => {
   const tab = tabs[0];
   if (!tab) return set($('tab'), 'no active tab', 'bad');
@@ -65,7 +79,7 @@ chrome.tabs.query({ active: true, currentWindow: true }, async tabs => {
       });
       return { url: f.url, probe: r && r[0] && r[0].result };
     } catch (e) {
-      return { url: f.url, refused: e.message };          // Chrome would not inject here
+      return { url: f.url, refused: e.message };
     }
   }));
 
@@ -76,8 +90,6 @@ chrome.tabs.query({ active: true, currentWindow: true }, async tabs => {
   for (const r of rows) {
     const li = document.createElement('li');
     const state = document.createElement('span');
-    // Chrome's own wording for a runtime_blocked_hosts match is opaque. Name the cause instead:
-    // this is an admin policy, no extension can run here, and no change to this code will help.
     if (r.refused && /ExtensionsSettings policy/i.test(r.refused)) {
       set(state, 'blocked by Chrome admin policy — no extension can run here', 'bad');
     } else if (r.refused) set(state, 'injection refused: ' + r.refused, 'bad');

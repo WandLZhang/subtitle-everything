@@ -54,6 +54,15 @@
     } catch (e) { resolve(null); }
   });
 
+  const saveWord = payload => new Promise(resolve => {
+    try {
+      chrome.runtime.sendMessage({ type: 'bd-add-vocab', payload }, r => {
+        if (chrome.runtime.lastError) return resolve({ ok: false, error: chrome.runtime.lastError.message });
+        resolve(r || { ok: false, error: 'No reply' });
+      });
+    } catch (e) { resolve({ ok: false, error: String(e) }); }
+  });
+
   const opts = {
     getMode: () => mode,
     setMode: m => {
@@ -62,6 +71,7 @@
     },
     isEnabled: () => enabled,
     lookup,
+    saveWord,
   };
 
   BrowserDict.attach(document, opts);                  // ordinary pages, and the Monaco editor

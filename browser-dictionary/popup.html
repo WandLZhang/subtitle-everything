@@ -3,41 +3,75 @@
 <head>
 <meta charset="utf-8">
 <style>
-  body { width: 340px; margin: 0; padding: 12px 14px; background: #16181c; color: #e8eaed;
+  body { width: 350px; margin: 0; padding: 14px 16px; background: #16181c; color: #e8eaed;
          font: 13px/1.5 system-ui, -apple-system, sans-serif; }
-  h1 { font-size: 14px; margin: 0 0 10px; font-weight: 600; }
-  .row { display: flex; align-items: center; gap: 8px; margin: 7px 0; }
+  h1 { font-size: 15px; margin: 0 0 12px; font-weight: 600; }
+  .card { background: #1e2127; border-radius: 12px; padding: 10px 12px; margin-bottom: 10px;
+          box-shadow: 0 4px 14px rgba(0,0,0,.22); }
+  .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
   .row label { cursor: pointer; }
-  hr { border: 0; border-top: 1px solid #2b2f36; margin: 11px 0; }
-  .k { color: #9aa0a6; }
+  .k { color: #9aa0a6; min-width: 72px; }
   .ok { color: #6cd07f; }
   .bad { color: #f2807a; }
   .wait { color: #e6b95a; }
-  #frames { margin: 6px 0 0; padding: 0; list-style: none; max-height: 190px; overflow-y: auto; }
-  #frames li { padding: 4px 0; border-top: 1px solid #23262b; font-size: 12px; word-break: break-all; }
-  .hint { color: #7b8087; font-size: 11px; margin-top: 9px; }
+  .field { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+  .field label { color: #9aa0a6; font-size: 11.5px; }
+  .field input { border: 0; outline: none; border-radius: 8px; padding: 7px 9px;
+                 background: #14161a; color: #e8eaed; font-size: 12px; width: 100%; box-sizing: border-box; }
+  .field input:focus { box-shadow: 0 0 0 2px rgba(127,215,255,.35); }
+  .btn-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+  button.save { border: 0; border-radius: 999px; padding: 6px 14px; font-size: 12px; font-weight: 600;
+                cursor: pointer; background: rgba(127,215,255,.18); color: #7fd7ff; }
+  button.save:hover { background: rgba(127,215,255,.28); }
+  #frames { margin: 6px 0 0; padding: 0; list-style: none; max-height: 150px; overflow-y: auto; }
+  #frames li { padding: 5px 8px; margin: 4px 0; border-radius: 8px; background: #14161a;
+               font-size: 11.5px; word-break: break-all; }
+  .hint { color: #7b8087; font-size: 11px; margin-top: 8px; }
 </style>
 </head>
 <body>
   <h1>browser-dictionary</h1>
 
-  <div class="row">
-    <input type="checkbox" id="on"><label for="on">Enabled</label>
+  <div class="card">
+    <div class="row">
+      <input type="checkbox" id="on"><label for="on">Dictionary enabled</label>
+    </div>
+    <div class="row">
+      <input type="checkbox" id="yt-on"><label for="yt-on">YouTube auto subtitles</label>
+    </div>
+    <div class="row">
+      <span class="k">Reading</span>
+      <input type="radio" name="mode" id="jy" value="jy"><label for="jy">jyutping</label>
+      <input type="radio" name="mode" id="py" value="py"><label for="py">pinyin</label>
+    </div>
   </div>
-  <div class="row">
-    <span class="k">Reading</span>
-    <input type="radio" name="mode" id="jy" value="jy"><label for="jy">jyutping</label>
-    <input type="radio" name="mode" id="py" value="py"><label for="py">pinyin</label>
+
+  <div class="card">
+    <div class="field">
+      <label for="gemini-key">Gemini API key (for YouTube English subtitles)</label>
+      <input type="password" id="gemini-key" placeholder="Paste Gemini key">
+    </div>
+    <div class="field">
+      <label for="convo-url">Convo Live add-vocab URL</label>
+      <input type="url" id="convo-url" placeholder="https://.../convo_live_add_vocab">
+    </div>
+    <div class="field">
+      <label for="convo-token">Convo Live bearer token</label>
+      <input type="password" id="convo-token" placeholder="Paste extension token">
+    </div>
+    <div class="btn-row">
+      <button type="button" class="save" id="save-cfg">Save settings</button>
+      <span id="cfg-status" class="hint" style="margin:0"></span>
+    </div>
   </div>
 
-  <hr>
+  <div class="card">
+    <div class="row"><span class="k">Dictionary</span> <span id="dict" class="wait">checking…</span></div>
+    <div class="row"><span class="k">This tab</span> <span id="tab" class="wait">checking…</span></div>
+    <ul id="frames"></ul>
+  </div>
 
-  <div class="row"><span class="k">Dictionary</span> <span id="dict" class="wait">checking…</span></div>
-  <div class="row"><span class="k">This tab</span> <span id="tab" class="wait">checking…</span></div>
-  <ul id="frames"></ul>
-
-  <div class="hint">A frame marked <span class="bad">not attached</span> is one the hover popup is not
-    running in. Send this list if something is not working.</div>
+  <div class="hint">Hover a word and press <b>a</b> (or click <b>+ Convo Live</b>) to save it with its sentence.</div>
 
   <script src="popup.js"></script>
 </body>
