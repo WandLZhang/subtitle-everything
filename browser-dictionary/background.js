@@ -109,7 +109,8 @@ async function addVocab(payload) {
   const token = String(cfg[CONVO_TOKEN_KEY] || '').trim();
   if (!url || !token) return { ok: false, error: 'Setup in popup' };
 
-  console.log('[bd] add-vocab request payload:', payload);
+  const body = Object.assign({ action: 'add_vocab' }, payload);
+  console.log('[bd] add-vocab request payload:', body);
   try {
     const r = await fetch(url, {
       method: 'POST',
@@ -117,7 +118,7 @@ async function addVocab(payload) {
         'Content-Type': 'application/json',
         'Authorization': 'Bearer ' + token,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify(body),
     });
     const text = await r.text();
     console.log('[bd] add-vocab response:', { status: r.status, body: text });
