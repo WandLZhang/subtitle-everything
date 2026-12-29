@@ -339,14 +339,64 @@
     if (!btn) return;
     btn.textContent = label;
     if (st === 'ok') { btn.style.background = 'rgba(108,208,127,.20)'; btn.style.color = '#6cd07f'; }
+    else if (st === 'warn') { btn.style.background = 'rgba(255,212,121,.22)'; btn.style.color = '#ffd479'; }
     else if (st === 'err') { btn.style.background = 'rgba(242,128,122,.20)'; btn.style.color = '#f2807a'; }
     else { btn.style.background = 'rgba(127,215,255,.18)'; btn.style.color = '#7fd7ff'; }
   };
 
-  const saveToConvoLive = async (m, btn) => {
+  const clearNearBox = () => { pop.querySelector('#yt-near-box')?.remove(); };
+
+  const showNearMatches = (m, btn, matches) => {
+    clearNearBox();
+    pinned = true;
+    m._pendingForce = true;
+    const boxEl = document.createElement('div');
+    boxEl.id = 'yt-near-box';
+    boxEl.style.cssText = 'margin-top:8px;padding:7px 9px;border:0;border-radius:9px;background:rgba(255,212,121,.10);display:flex;flex-direction:column;gap:5px';
+    const title = document.createElement('div');
+    title.textContent = 'Close match in Convo Live';
+    title.style.cssText = 'font-size:11px;font-weight:600;color:#ffd479';
+    boxEl.appendChild(title);
+    for (const hit of matches) {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px';
+      const info = document.createElement('div');
+      info.style.cssText = 'min-width:0;line-height:1.3';
+      const w = document.createElement('b');
+      w.textContent = hit.simplified || '';
+      w.style.cssText = 'color:#e8eaed;font-size:13px';
+      info.appendChild(w);
+      if (hit.reason) {
+        const rs = document.createElement('span');
+        rs.textContent = ' · ' + hit.reason;
+        rs.style.cssText = 'color:#9aa0a6;font-size:11px';
+        info.appendChild(rs);
+      }
+      const useBtn = document.createElement('button');
+      useBtn.type = 'button';
+      useBtn.textContent = 'Use';
+      useBtn.style.cssText = 'border:0;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:600;cursor:pointer;background:rgba(127,215,255,.18);color:#7fd7ff;flex-shrink:0;font-family:' + FONT;
+      useBtn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        void saveToConvoLive(m, btn, { targetDocId: hit.id, matchWord: hit.simplified });
+      });
+      row.append(info, useBtn);
+      boxEl.appendChild(row);
+    }
+    const foot = pop.lastElementChild;
+    if (foot) pop.insertBefore(boxEl, foot);
+    else pop.appendChild(boxEl);
+    setBtnState(btn, 'Add anyway', 'warn');
+    const rect = pop.getBoundingClientRect();
+    if (rect.bottom > innerHeight - 6) pop.style.top = Math.max(4, innerHeight - pop.offsetHeight - 6) + 'px';
+  };
+
+  const saveToConvoLive = async (m, btn, extra) => {
     if (!m) return;
     const url = getConvoUrl(), tok = getConvoToken();
     if (!url || !tok) { setBtnState(btn, 'Set Convo URL/token', 'err'); return; }
+    const opts = extra || (m._pendingForce ? { force: true } : {});
     const payload = {
       action: 'add_vocab',
       word: m.word,
@@ -356,6 +406,8 @@
       sourceUrl: location.href,
       sourceTitle: document.title || '',
     };
+    if (opts.force) payload.force = true;
+    if (opts.targetDocId) payload.targetDocId = opts.targetDocId;
     console.log('[yt] Convo Live save request:', payload);
     setBtnState(btn, 'Saving…', 'idle');
     try {
@@ -373,7 +425,17 @@
         return;
       }
       const data = JSON.parse(text);
-      setBtnState(btn, data.created === false ? 'Updated ✓' : 'Saved ✓', 'ok');
+      if (data.needsConfirm && Array.isArray(data.matches) && data.matches.length) {
+        showNearMatches(m, btn, data.matches);
+        return;
+      }
+      m._pendingForce = false;
+      clearNearBox();
+      if (opts.targetDocId) {
+        setBtnState(btn, 'Updated ' + (data.simplified || opts.matchWord || '') + ' ✓', 'ok');
+      } else {
+        setBtnState(btn, data.created === false ? 'Updated ✓' : 'Saved ✓', 'ok');
+      }
     } catch (e) {
       console.warn('[yt] Convo Live save failed:', e);
       setBtnState(btn, 'Network error', 'err');
@@ -381,6 +443,7 @@
   };
 
   const render = m => {
+    m._pendingForce = false;
     mountPop();
     while (pop.firstChild) pop.removeChild(pop.firstChild);
     const head = document.createElement('div');

@@ -128,7 +128,15 @@ async function addVocab(payload) {
       return { ok: false, error: msg };
     }
     const data = JSON.parse(text);
-    return { ok: true, created: data.created, id: data.id, simplified: data.simplified };
+    return {
+      ok: true,
+      created: data.created,
+      id: data.id,
+      simplified: data.simplified,
+      needsConfirm: !!data.needsConfirm,
+      matches: Array.isArray(data.matches) ? data.matches : [],
+      updatedExisting: !!data.updatedExisting,
+    };
   } catch (e) {
     console.warn('[bd] add-vocab failed:', e);
     return { ok: false, error: 'Network error' };

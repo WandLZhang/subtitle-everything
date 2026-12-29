@@ -237,6 +237,9 @@
       if (tone === 'ok') {
         btn.style.background = 'rgba(108,208,127,.20)';
         btn.style.color = '#6cd07f';
+      } else if (tone === 'warn') {
+        btn.style.background = 'rgba(255,212,121,.22)';
+        btn.style.color = '#ffd479';
       } else if (tone === 'err') {
         btn.style.background = 'rgba(242,128,122,.20)';
         btn.style.color = '#f2807a';
@@ -246,9 +249,62 @@
       }
     }
 
-    async function triggerSave(m, btn) {
+    let nearBox = null;
+    function clearNearBox() {
+      if (nearBox && nearBox.parentNode) nearBox.parentNode.removeChild(nearBox);
+      nearBox = null;
+    }
+
+    function showNearMatches(m, btn, matches) {
+      clearNearBox();
+      pinned = true;
+      m._pendingForce = true;
+      const p = ensurePop();
+      p.style.pointerEvents = 'auto';
+      const boxEl = doc.createElement('div');
+      boxEl.id = 'bd-near-box';
+      boxEl.style.cssText = 'margin-top:8px;padding:7px 9px;border:0;border-radius:9px;background:rgba(255,212,121,.10);display:flex;flex-direction:column;gap:5px';
+      const title = doc.createElement('div');
+      title.textContent = 'Close match in Convo Live';
+      title.style.cssText = 'font-size:11px;font-weight:600;color:#ffd479';
+      boxEl.appendChild(title);
+      for (const hit of matches) {
+        const row = doc.createElement('div');
+        row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:8px';
+        const info = doc.createElement('div');
+        info.style.cssText = 'min-width:0;line-height:1.3';
+        const w = doc.createElement('b');
+        w.textContent = hit.simplified || '';
+        w.style.cssText = 'color:#e8eaed;font-size:13px';
+        info.appendChild(w);
+        if (hit.reason) {
+          const rs = doc.createElement('span');
+          rs.textContent = ' · ' + hit.reason;
+          rs.style.cssText = 'color:#9aa0a6;font-size:11px';
+          info.appendChild(rs);
+        }
+        const useBtn = doc.createElement('button');
+        useBtn.type = 'button';
+        useBtn.textContent = 'Use';
+        useBtn.style.cssText = 'border:0;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:600;cursor:pointer;background:rgba(127,215,255,.18);color:#7fd7ff;flex-shrink:0;font-family:' + FONT;
+        useBtn.addEventListener('click', ev => {
+          if (ev && ev.preventDefault) ev.preventDefault();
+          if (ev && ev.stopPropagation) ev.stopPropagation();
+          void triggerSave(m, btn, { targetDocId: hit.id, matchWord: hit.simplified });
+        });
+        row.appendChild(info);
+        row.appendChild(useBtn);
+        boxEl.appendChild(row);
+      }
+      p.appendChild(boxEl);
+      nearBox = boxEl;
+      setBtnState(btn, 'Add anyway', 'warn');
+    }
+
+    async function triggerSave(m, btn, extra) {
       if (!saveWord || !m) return;
       const ctx = m.ctx || {};
+      const opts = extra || (m._pendingForce ? { force: true } : {});
       const payload = {
         word: m.word,
         language: getMode() === 'py' ? 'mandarin' : 'cantonese',
@@ -257,11 +313,23 @@
         sourceUrl: ctx.sourceUrl || '',
         sourceTitle: ctx.sourceTitle || '',
       };
+      if (opts.force) payload.force = true;
+      if (opts.targetDocId) payload.targetDocId = opts.targetDocId;
       setBtnState(btn, 'Saving…', 'idle');
       try {
         const res = await saveWord(payload);
         if (res && res.ok) {
-          setBtnState(btn, res.created === false ? 'Updated ✓' : 'Saved ✓', 'ok');
+          if (res.needsConfirm && Array.isArray(res.matches) && res.matches.length) {
+            showNearMatches(m, btn, res.matches);
+            return;
+          }
+          m._pendingForce = false;
+          clearNearBox();
+          if (opts.targetDocId) {
+            setBtnState(btn, 'Updated ' + (res.simplified || opts.matchWord || '') + ' ✓', 'ok');
+          } else {
+            setBtnState(btn, res.created === false ? 'Updated ✓' : 'Saved ✓', 'ok');
+          }
         } else {
           setBtnState(btn, (res && res.error) || 'Failed', 'err');
         }
@@ -273,6 +341,8 @@
     // Built from DOM nodes rather than innerHTML: sites with a Trusted Types policy (YouTube, and
     // VSCode webviews) refuse innerHTML assignment outright and the popup silently dies.
     function render(m) {
+      m._pendingForce = false;
+      clearNearBox();
       const p = ensurePop();
       const mode = getMode();
       while (p.firstChild) p.removeChild(p.firstChild);

@@ -288,7 +288,46 @@ function richFakeDoc(textContent, attrs) {
   assert.strictEqual(savedCalls[1].language, 'cantonese', 'save follows toggled reading language');
   assert.ok(btn.textContent.includes('Saved'), 'button updates to Saved confirmation');
 
-  console.log('PASS — isCJK / toneColor / fwdMatch / accent / syllables / readingFor / lookupIn / attach re-arm / extractSentence / fullscreen save all OK');
+  // Near-match confirmation flow: first save gets needsConfirm -> renders borderless near-match box ->
+  // clicking Use sends targetDocId, pressing e again sends force: true.
+  const nearCalls = [];
+  const { doc: ndoc, fsEl: nfs, span: nspan } = richFakeDoc('压力大的时候容易暴饮', {});
+  attach(ndoc, {
+    getMode: () => 'py',
+    lookup: async () => ({ word: '暴饮', entries: [{ py: 'bao4 yin3', jy: 'bou6 jam2', d: ['binge drink'] }], chars: {} }),
+    saveWord: async payload => {
+      nearCalls.push(payload);
+      if (!payload.force && !payload.targetDocId) {
+        return { ok: true, needsConfirm: true, created: false, matches: [{ id: 'doc_binge', simplified: '暴饮暴食', reason: 'longer form' }] };
+      }
+      return { ok: true, created: !payload.targetDocId, simplified: payload.targetDocId ? '暴饮暴食' : '暴饮' };
+    },
+  });
+  ndoc.fire('mousemove', { clientX: 20, clientY: 20, target: nspan });
+  await new Promise(r => setTimeout(r, 10));
+  const npop = nfs.children.find(c => c.id === 'bd-pop');
+  ndoc.fire('keydown', { key: 'e', target: nspan, preventDefault() {}, stopPropagation() {} });
+  await new Promise(r => setTimeout(r, 10));
+  const nearBox = npop.children.find(c => c.id === 'bd-near-box');
+  assert.ok(nearBox, 'renders borderless near-match strip when backend returns needsConfirm');
+  assert.strictEqual(findBtn(npop).textContent, 'Add anyway', 'main button switches to Add anyway');
+
+  // Clicking Use button inside nearBox sends targetDocId
+  const useBtn = findBtn(nearBox);
+  assert.strictEqual(useBtn.textContent, 'Use');
+  useBtn.dispatch('click');
+  await new Promise(r => setTimeout(r, 10));
+  assert.strictEqual(nearCalls[1].targetDocId, 'doc_binge', 'clicking Use updates chosen existing doc');
+  assert.ok(findBtn(npop).textContent.includes('Updated 暴饮暴食'), 'confirms existing entry updated');
+
+  // Re-trigger near-match then press e a second time -> sends force: true
+  ndoc.fire('keydown', { key: 'e', target: nspan, preventDefault() {}, stopPropagation() {} });
+  await new Promise(r => setTimeout(r, 10));
+  ndoc.fire('keydown', { key: 'e', target: nspan, preventDefault() {}, stopPropagation() {} });
+  await new Promise(r => setTimeout(r, 10));
+  assert.strictEqual(nearCalls[3].force, true, 'pressing e again confirms Add anyway with force=true');
+
+  console.log('PASS — isCJK / toneColor / fwdMatch / accent / syllables / readingFor / lookupIn / attach re-arm / extractSentence / fullscreen save / near-match confirm all OK');
 })().catch(err => {
   console.error(err);
   process.exit(1);
