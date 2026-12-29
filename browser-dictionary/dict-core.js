@@ -222,18 +222,13 @@
     function contextFor(node, index) {
       const parent = node && (node.parentElement || node.parentNode);
       const tagged = parent && typeof parent.closest === 'function' ? parent.closest('[data-bd-sentence]') : null;
-      const mode = getMode();
-      const attrLang = tagged && tagged.getAttribute('data-bd-lang');
-      const language = attrLang === 'mandarin' || attrLang === 'cantonese'
-        ? attrLang
-        : (mode === 'py' ? 'mandarin' : 'cantonese');
       const sentence = (tagged && tagged.getAttribute('data-bd-sentence'))
         || extractSentence((node && node.nodeValue) || '', index);
       const translation = (tagged && tagged.getAttribute('data-bd-translation')) || '';
       const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
       const sourceUrl = (win && win.location && win.location.href) || '';
       const sourceTitle = doc.title || '';
-      return { language, sentence, translation, sourceUrl, sourceTitle };
+      return { sentence, translation, sourceUrl, sourceTitle };
     }
 
     function setBtnState(btn, label, tone) {
@@ -256,7 +251,7 @@
       const ctx = m.ctx || {};
       const payload = {
         word: m.word,
-        language: ctx.language || (getMode() === 'py' ? 'mandarin' : 'cantonese'),
+        language: getMode() === 'py' ? 'mandarin' : 'cantonese',
         sentence: ctx.sentence || '',
         translation: ctx.translation || '',
         sourceUrl: ctx.sourceUrl || '',
@@ -315,7 +310,7 @@
       const foot = doc.createElement('div');
       foot.style.cssText = 'margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;color:#7b8087';
       const hint = doc.createElement('span');
-      hint.textContent = (mode === 'py' ? 'pinyin' : 'jyutping') + (saveWord ? ' · r switch · a save' : ' · press r to switch');
+      hint.textContent = (mode === 'py' ? 'pinyin' : 'jyutping') + (saveWord ? ' · r switch · e save' : ' · press r to switch');
       foot.appendChild(hint);
 
       saveBtn = null;
@@ -323,7 +318,7 @@
         const btn = doc.createElement('button');
         btn.type = 'button';
         btn.style.cssText = 'border:0;border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer;line-height:1.2;font-family:' + FONT;
-        setBtnState(btn, '+ Convo Live', 'idle');
+        setBtnState(btn, '+ Convo · ' + (mode === 'py' ? 'Mando' : 'Canto'), 'idle');
         btn.addEventListener('click', ev => {
           if (ev && ev.preventDefault) ev.preventDefault();
           if (ev && ev.stopPropagation) ev.stopPropagation();
@@ -446,7 +441,7 @@
       if (ev.key === 'r') {
         setMode(getMode() === 'py' ? 'jy' : 'py');
         if (last) render(last);
-      } else if (ev.key === 'a' && saveWord && last && pop && pop.style.display === 'block') {
+      } else if (String(ev.key || '').toLowerCase() === 'e' && !ev.shiftKey && saveWord && last && pop && pop.style.display === 'block') {
         if (ev.preventDefault) ev.preventDefault();
         void triggerSave(last, saveBtn);
       }

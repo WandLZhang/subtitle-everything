@@ -176,7 +176,7 @@ async function paint(on) {
   await chrome.action.setBadgeBackgroundColor({ color: '#6b7076' });
   await chrome.action.setTitle({
     title: on
-      ? 'browser-dictionary: on — hover a Chinese word (r switch · a save)'
+      ? 'browser-dictionary: on — hover a Chinese word (r switch · e save)'
       : 'browser-dictionary: off — click to enable',
   });
 }

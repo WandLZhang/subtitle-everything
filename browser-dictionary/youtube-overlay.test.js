@@ -1,6 +1,6 @@
 // Node logic tests for youtube-overlay.js pure helpers. Run: node youtube-overlay.test.js
 const assert = require('assert');
-const { detectTrackLanguage, parseJson3, findCueAt, pickChineseTrack } = require('./youtube-overlay.js');
+const { detectTrackLanguage, parseJson3, findCueAt, pickChineseTrack, stepCue } = require('./youtube-overlay.js');
 
 // ---- detectTrackLanguage ----
 assert.deepStrictEqual(
@@ -72,4 +72,34 @@ assert.strictEqual(findCueAt(cues, 1500).text, '我在沉沦的时候 暴饮暴�
 assert.strictEqual(findCueAt(cues, 3100).text, '下一句', 'at second cue');
 assert.strictEqual(findCueAt(cues, 6000), null, 'past end + 400ms -> null');
 
-console.log('PASS — detectTrackLanguage / pickChineseTrack / parseJson3 / findCueAt all OK');
+// ---- stepCue: a (prev), s (repeat), d (next) ----
+const navCues = [
+  { start: 1000, end: 2999, text: '第一句' },
+  { start: 3000, end: 5000, text: '第二句' },
+  { start: 8000, end: 10000, text: '第三句' },
+];
+assert.strictEqual(stepCue([], 1000, 1), null, 'empty cues -> null');
+assert.strictEqual(stepCue(navCues, 500, 1).start, 1000, 'before first cue: next jumps to first cue');
+assert.strictEqual(stepCue(navCues, 500, 0).start, 1000, 'before first cue: repeat jumps to first cue');
+assert.strictEqual(stepCue(navCues, 500, -1), null, 'before first cue: prev is null');
+assert.strictEqual(stepCue(navCues, 998, 1).start, 3000, 'float rounding near cue 0 start still steps to cue 1');
+assert.strictEqual(stepCue(navCues, 4200, -1).start, 1000, 'inside cue 1: prev jumps to cue 0');
+assert.strictEqual(stepCue(navCues, 4200, 0).start, 3000, 'inside cue 1: repeat restarts cue 1');
+assert.strictEqual(stepCue(navCues, 4200, 1).start, 8000, 'inside cue 1: next jumps to cue 2');
+assert.strictEqual(stepCue(navCues, 6500, 1).start, 8000, 'silent gap: next skips straight to cue 2');
+assert.strictEqual(stepCue(navCues, 6500, 0).start, 3000, 'silent gap: repeat replays cue 1');
+assert.strictEqual(stepCue(navCues, 6500, -1).start, 3000, 'silent gap past end+400ms: prev returns to cue 1 first');
+assert.strictEqual(stepCue(navCues, 8500, 1), null, 'at last cue: next returns null (never jumps backward)');
+assert.strictEqual(stepCue(navCues, 8500, -1).start, 3000, 'at last cue: prev steps to cue 1');
+
+// Live-mirror fallback seenLines (active line has end = Infinity)
+const seen = [
+  { start: 2000, end: 4999, text: '先講' },
+  { start: 5000, end: Infinity, text: '而家講' },
+];
+assert.strictEqual(stepCue(seen, 6500, -1).start, 2000, 'fallback active line: prev jumps to earlier seen line');
+assert.strictEqual(stepCue(seen, 6500, 0).start, 5000, 'fallback active line: repeat jumps to active line start');
+assert.strictEqual(stepCue(seen, 6500, 1), null, 'fallback active line: next returns null');
+assert.strictEqual(stepCue(seen, 2000, 1).start, 5000, 'after stepping back in fallback: next steps forward again');
+
+console.log('PASS — detectTrackLanguage / pickChineseTrack / parseJson3 / findCueAt / stepCue all OK');

@@ -1,15 +1,17 @@
 // youtube-w-subtitles/script-rendered.js — unified YouTube subtitle overlay (Cantonese & Mandarin).
 // Works on free videos (manual or ASR) AND purchased/rented titles (Crunchyroll on YouTube).
 // Save once as a Chrome DevTools Snippet (Sources -> Snippets -> New snippet, run with Cmd+Opt+I,
-// Cmd+P, !yt, Enter) or as a Bookmarks Bar bookmarklet — zero pasting per episode.
+// Cmd+P, !yt, Enter) — zero pasting per episode.
 //
 // Features:
-//   · Auto-detects Cantonese (yue / zh-HK -> jyutping) vs Mandarin (zh* -> pinyin); press `r` to toggle.
+//   · Auto-detects Cantonese (yue / zh-HK -> jyutping) vs Mandarin (zh* -> pinyin); press `r` to switch
+//     both the reading and the Convo Live target language.
+//   · Subtitle navigation hotkeys: `a` previous subtitle, `s` repeat current subtitle, `d` next subtitle.
 //   · Path 1: borrows the signed timedtext track and pre-translates the whole episode with Gemini.
 //   · Path 2: falls back to mirroring rendered `.ytp-caption-segment` captions + live Gemini lines.
 //   · Fullscreen-safe hover dictionary (borderless dark glass, DOM nodes only for Trusted Types).
-//   · One-click `+ Convo Live` button inside the tooltip (plus `a` hotkey while hovering) saves the
-//     word, original subtitle sentence, English translation, and video link to chinese-convo-live.
+//   · One-click `+ Convo · Canto/Mando` button inside the tooltip (plus `e` hotkey while hovering) saves
+//     the word, original subtitle sentence, English translation, and video link to chinese-convo-live.
 //
 // SETUP: set KEY / CONVO_URL / CONVO_TOKEN below in your local Snippet (or save in localStorage).
 // NEVER commit real keys or tokens.
@@ -32,8 +34,9 @@
   if (!player || !video) { alert('No YouTube player found.'); return; }
 
   const VID = new URLSearchParams(location.search).get('v') || '';
-  if (window.YT_VID !== VID) { window.YT_TRACKS = {}; window.YT_VID = VID; }
+  if (window.YT_VID !== VID) { window.YT_TRACKS = {}; window.YT_TRACK_BODIES = {}; window.YT_VID = VID; }
   window.YT_TRACKS = window.YT_TRACKS || {};
+  window.YT_TRACK_BODIES = window.YT_TRACK_BODIES || {};
   window.__ytNote = u => {
     try {
       const q = new URL(u, location.href).searchParams;
@@ -41,17 +44,34 @@
       if (l && q.get('v') === VID) window.YT_TRACKS[l] = u;
     } catch (e) {}
   };
+  window.__ytNoteBody = (u, body) => {
+    try {
+      if (!body || !body.trim().startsWith('{')) return;
+      const q = new URL(u, location.href).searchParams;
+      const l = q.get('lang');
+      if (l && q.get('v') === VID && !q.get('tlang')) window.YT_TRACK_BODIES[l] = body;
+    } catch (e) {}
+  };
   if (!window.YT_HOOKED) {
     window.YT_HOOKED = true;
     const of = window.fetch;
     window.fetch = function (...a) {
       const u = typeof a[0] === 'string' ? a[0] : (a[0] && a[0].url);
-      if (typeof u === 'string' && u.includes('timedtext')) window.__ytNote(u);
-      return of.apply(this, a);
+      const res = of.apply(this, a);
+      if (typeof u === 'string' && u.includes('timedtext')) {
+        window.__ytNote(u);
+        res.then(r => r.clone().text().then(b => window.__ytNoteBody(u, b))).catch(() => {});
+      }
+      return res;
     };
     const oo = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (m, u, ...a) {
-      if (typeof u === 'string' && u.includes('timedtext')) window.__ytNote(u);
+      if (typeof u === 'string' && u.includes('timedtext')) {
+        window.__ytNote(u);
+        this.addEventListener('load', () => {
+          try { if (typeof this.responseText === 'string') window.__ytNoteBody(u, this.responseText); } catch (e) {}
+        }, { once: true });
+      }
       return oo.call(this, m, u, ...a);
     };
   }
@@ -108,7 +128,8 @@
   const isAsr = !!(picked && picked.kind === 'asr');
 
   let mode = READING === 'jy' ? 'jy' : READING === 'py' ? 'py' : (hasDetectedLang ? (detectedIsCanto ? 'jy' : 'py') : 'py');
-  const currentLang = () => (hasDetectedLang ? (detectedIsCanto ? 'cantonese' : 'mandarin') : (mode === 'jy' ? 'cantonese' : 'mandarin'));
+  const currentLang = () => (mode === 'jy' ? 'cantonese' : 'mandarin');
+  const currentLangBadge = () => (mode === 'jy' ? 'Canto' : 'Mando');
   const currentPromptLang = () => (currentLang() === 'cantonese' ? 'Hong Kong colloquial Cantonese' : 'Mandarin Chinese');
 
   // ---- borderless overlay mounted inside the player (survives fullscreen) ----
@@ -217,6 +238,16 @@
     return out;
   };
   const pull = async (hit, pick) => {
+    const cachedBody = hit && window.YT_TRACK_BODIES && window.YT_TRACK_BODIES[hit[0]];
+    if (cachedBody && (!pick || lc(hit[0]) === lc(pick.languageCode))) {
+      try {
+        const parsed = parseJson3(JSON.parse(cachedBody));
+        if (parsed.length) {
+          console.log(`[yt] timedtext intercepted · ${cachedBody.length} bytes · lang=${hit[0]}`);
+          return parsed;
+        }
+      } catch (e) {}
+    }
     const u = new URL(hit[1]);
     u.searchParams.delete('tlang');
     u.searchParams.delete('name');
@@ -268,6 +299,22 @@
     if (best < 0) return null;
     const c = cues[best];
     return ms <= c.end + 400 ? c : null;
+  };
+
+  const seenLines = [];
+  const stepCue = (list, ms, dir) => {
+    if (!list.length) return null;
+    let lo = 0, hi = list.length - 1, idx = -1;
+    while (lo <= hi) {
+      const m = (lo + hi) >> 1;
+      if (list[m].start <= ms + 50) { idx = m; lo = m + 1; } else hi = m - 1;
+    }
+    if (idx < 0) return dir < 0 ? null : list[0];
+    if (dir > 0) return idx + 1 < list.length ? list[idx + 1] : null;
+    if (dir === 0) return list[idx];
+    const end = typeof list[idx].end === 'number' ? list[idx].end : Infinity;
+    if (ms > end + 400) return list[idx];
+    return list[Math.max(0, idx - 1)];
   };
 
   // ---- dictionary + Convo Live save ----
@@ -365,13 +412,13 @@
     const foot = document.createElement('div');
     foot.style.cssText = 'margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:11px;color:#7b8087';
     const hint = document.createElement('span');
-    hint.textContent = (mode === 'py' ? 'pinyin' : 'jyutping') + ' · r switch · a save';
+    hint.textContent = (mode === 'py' ? 'pinyin' : 'jyutping') + ' · r switch · e save';
     foot.appendChild(hint);
 
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.style.cssText = 'border:0;border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer;line-height:1.2;font-family:' + FONT;
-    setBtnState(btn, '+ Convo Live', 'idle');
+    setBtnState(btn, '+ Convo · ' + currentLangBadge(), 'idle');
     btn.addEventListener('click', ev => {
       ev.preventDefault();
       ev.stopPropagation();
@@ -453,17 +500,39 @@
     if (pop.contains(e.target) || box.contains(e.target)) return;
     hide();
   };
+  const jumpCue = dir => {
+    const list = cues.length ? cues : seenLines;
+    const target = stepCue(list, video.currentTime * 1000, dir);
+    if (!target) return false;
+    hide();
+    video.currentTime = target.start / 1000;
+    if (cues.length) {
+      zhEl.textContent = target.text || '';
+      enEl.textContent = target.en || '';
+      r1.style.visibility = zhEl.textContent ? 'visible' : 'hidden';
+      r2.style.visibility = enEl.textContent ? 'visible' : 'hidden';
+    }
+    return true;
+  };
+
   const onDocKey = e => {
     if (e.key === 'Escape' && pinned) { hide(); return; }
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
     const tag = e.target && e.target.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || (e.target && e.target.isContentEditable)) return;
-    if (e.key === 'r') {
+    const k = String(e.key || '').toLowerCase();
+    if (k === 'r') {
       mode = mode === 'py' ? 'jy' : 'py';
       if (last) render(last);
-    } else if (e.key === 'a' && last && pop.style.display === 'block') {
+    } else if (k === 'e' && last && pop.style.display === 'block') {
       e.preventDefault();
+      e.stopPropagation();
       void saveToConvoLive(last, saveBtn);
+    } else if (k === 'a' || k === 's' || k === 'd') {
+      const dir = k === 'a' ? -1 : k === 's' ? 0 : 1;
+      e.preventDefault();
+      e.stopPropagation();
+      jumpCue(dir);
     }
   };
   document.addEventListener('click', onDocClick, true);
@@ -510,8 +579,18 @@
     } else {
       const text = nativeText();
       if (text !== shownZh) {
+        const nowMs = video.currentTime * 1000;
+        const prev = seenLines.length ? seenLines[seenLines.length - 1] : null;
+        if (prev && prev.end === Infinity) prev.end = Math.max(prev.start, nowMs - 1);
         shownZh = text;
         zhEl.textContent = text;
+        if (text) {
+          const dup = seenLines.find(x => x.text === text && Math.abs(x.start - nowMs) < 1500);
+          if (!dup) {
+            seenLines.push({ start: nowMs, end: Infinity, text });
+            seenLines.sort((a, b) => a.start - b.start);
+          }
+        }
         if (!text || !getKey()) enEl.textContent = '';
         else { const mine = ++seq; translateOne(text).then(out => { if (mine === seq) enEl.textContent = out; }); }
       }
@@ -519,7 +598,7 @@
     r1.style.visibility = zhEl.textContent ? 'visible' : 'hidden';
     r2.style.visibility = enEl.textContent ? 'visible' : 'hidden';
   }, 120);
-  console.log(`[yt] overlay active (${currentLang()}, ${mode}) · hover word -> press a or click + Convo Live.`);
+  console.log(`[yt] overlay active (${currentLang()}, ${mode}) · a prev · s repeat · d next · e save · r switch.`);
 
   // ---- batch English translation ----
   if (USE_YT_ENGLISH && cues.length) {

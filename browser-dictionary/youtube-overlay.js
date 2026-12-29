@@ -1,9 +1,10 @@
 // browser-dictionary — YouTube ISOLATED-world subtitle overlay.
 // Automatically detects Chinese YouTube captions (Cantonese yue/zh-HK or Mandarin zh*), fetches the
 // signed timedtext track via youtube-bridge.js (falling back to mirroring rendered captions for
-// purchased/Crunchyroll videos), translates via background.js (Gemini), and tags each rendered line
-// with `data-bd-sentence` / `data-bd-translation` / `data-bd-lang` so dict-core.js can save it to
-// chinese-convo-live with one click or the `a` hotkey.
+// purchased/Crunchyroll videos), translates via background.js (Gemini), supports LangPal-style
+// subtitle skip hotkeys (`a` prev, `s` repeat, `d` next), and tags each rendered line with
+// `data-bd-sentence` / `data-bd-translation` / `data-bd-lang` so dict-core.js can save it to
+// chinese-convo-live with one click or the `e` hotkey.
 (function () {
   'use strict';
 
@@ -62,7 +63,23 @@
     return ms <= c.end + 400 ? c : null;
   }
 
-  const EXPORTS = { detectTrackLanguage, pickChineseTrack, parseJson3, findCueAt };
+  function stepCue(list, ms, dir) {
+    if (!Array.isArray(list) || !list.length) return null;
+    let lo = 0, hi = list.length - 1, idx = -1;
+    while (lo <= hi) {
+      const m = (lo + hi) >> 1;
+      if (list[m].start <= ms + 50) { idx = m; lo = m + 1; }
+      else hi = m - 1;
+    }
+    if (idx < 0) return dir < 0 ? null : list[0];
+    if (dir > 0) return idx + 1 < list.length ? list[idx + 1] : null;
+    if (dir === 0) return list[idx];
+    const end = typeof list[idx].end === 'number' ? list[idx].end : Infinity;
+    if (ms > end + 400) return list[idx];
+    return list[Math.max(0, idx - 1)];
+  }
+
+  const EXPORTS = { detectTrackLanguage, pickChineseTrack, parseJson3, findCueAt, stepCue };
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = EXPORTS;
     return;
@@ -77,6 +94,7 @@
   let activeVid = '';
   let activeGen = 0;
   let renderTimer = null;
+  let keyCleanup = null;
   let reqSeq = 0;
   const pendingBridge = new Map();
 
@@ -140,8 +158,31 @@
   function teardown() {
     clearInterval(renderTimer);
     renderTimer = null;
+    if (keyCleanup) { try { keyCleanup(); } catch (e) {} keyCleanup = null; }
     document.getElementById('bd-yt-overlay')?.remove();
     setNativeCaptionsVisible(true);
+  }
+
+  function bindNavKeys(getList, video, onJump) {
+    if (keyCleanup) { try { keyCleanup(); } catch (e) {} keyCleanup = null; }
+    const onKey = ev => {
+      if (!enabled || !ytEnabled) return;
+      if (ev.metaKey || ev.ctrlKey || ev.altKey || ev.shiftKey) return;
+      const t = ev.target, tag = t && t.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || (t && t.isContentEditable)) return;
+      const k = String(ev.key || '').toLowerCase();
+      if (k !== 'a' && k !== 's' && k !== 'd') return;
+      const list = getList();
+      const dir = k === 'a' ? -1 : k === 's' ? 0 : 1;
+      const target = stepCue(list, video.currentTime * 1000, dir);
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!target) return;
+      video.currentTime = target.start / 1000;
+      if (onJump) onJump(target);
+    };
+    document.addEventListener('keydown', onKey, true);
+    keyCleanup = () => document.removeEventListener('keydown', onKey, true);
   }
 
   function mountOverlay(player) {
@@ -290,18 +331,24 @@
       const ui = mountOverlay(player);
       setNativeCaptionsVisible(false);
 
-      renderTimer = setInterval(() => {
-        if (gen !== activeGen || !enabled || !ytEnabled) { teardown(); return; }
-        const c = findCueAt(cues, video.currentTime * 1000);
+      const paintCue = c => {
         const zhText = c ? c.text : '';
         const enText = c ? (c.en || '') : '';
+        const liveLang = currentMode === 'jy' ? 'cantonese' : 'mandarin';
         ui.zhEl.textContent = zhText;
         ui.enEl.textContent = enText;
         ui.zhEl.setAttribute('data-bd-sentence', zhText);
         ui.zhEl.setAttribute('data-bd-translation', enText);
-        ui.zhEl.setAttribute('data-bd-lang', meta.language);
+        ui.zhEl.setAttribute('data-bd-lang', liveLang);
         ui.r1.style.visibility = zhText ? 'visible' : 'hidden';
         ui.r2.style.visibility = enText ? 'visible' : 'hidden';
+      };
+
+      bindNavKeys(() => cues, video, paintCue);
+
+      renderTimer = setInterval(() => {
+        if (gen !== activeGen || !enabled || !ytEnabled) { teardown(); return; }
+        paintCue(findCueAt(cues, video.currentTime * 1000));
       }, 100);
 
       // Batch-translate cues via background.js (keeps Gemini key in service worker)
@@ -330,6 +377,8 @@
     let shownZh = '';
     let seq = 0;
     const liveCache = new Map();
+    const seenLines = [];
+    bindNavKeys(() => seenLines, video, null);
     renderTimer = setInterval(() => {
       if (gen !== activeGen || !enabled || !ytEnabled) { teardown(); return; }
       const text = nativeCaptionText();
@@ -341,7 +390,17 @@
       const fbPrompt = fbLang === 'cantonese' ? 'Hong Kong colloquial Cantonese' : 'Mandarin Chinese';
       setNativeCaptionsVisible(false);
       if (text !== shownZh) {
+        const nowMs = video.currentTime * 1000;
+        const prev = seenLines.length ? seenLines[seenLines.length - 1] : null;
+        if (prev && prev.end === Infinity) prev.end = Math.max(prev.start, nowMs - 1);
         shownZh = text;
+        if (text) {
+          const dup = seenLines.find(x => x.text === text && Math.abs(x.start - nowMs) < 1500);
+          if (!dup) {
+            seenLines.push({ start: nowMs, end: Infinity, text });
+            seenLines.sort((a, b) => a.start - b.start);
+          }
+        }
         ui.zhEl.textContent = text;
         ui.zhEl.setAttribute('data-bd-sentence', text);
         ui.zhEl.setAttribute('data-bd-lang', fbLang);

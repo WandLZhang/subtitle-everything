@@ -156,7 +156,7 @@ assert.strictEqual(
   'returns full single-sentence subtitle unchanged',
 );
 
-// ---- fullscreen mount, borderless tooltip, click-to-pin button & `a` hotkey ----
+// ---- fullscreen mount, borderless tooltip, click-to-pin button & `e` hotkey ----
 function richFakeDoc(textContent, attrs) {
   function mkEl(tag) {
     const el = {
@@ -234,8 +234,10 @@ function richFakeDoc(textContent, attrs) {
     'data-bd-translation': 'I binged on food while sinking into despair.',
     'data-bd-lang': 'mandarin',
   });
+  let curMode = 'py';
   attach(rdoc, {
-    getMode: () => 'py',
+    getMode: () => curMode,
+    setMode: m => { curMode = m; },
     lookup: async () => ({
       word: '沉沦',
       entries: [{ py: 'chen2 lun2', jy: 'cam4 leon4', d: ['to sink into'] }],
@@ -253,26 +255,37 @@ function richFakeDoc(textContent, attrs) {
   const pop = fsEl.children.find(c => c.id === 'bd-pop');
   assert.ok(pop, 'popup mounts inside fullscreenElement when fullscreen is active');
   assert.ok(!String(pop.style.cssText || '').includes('border:1px'), 'popup has no border');
+  const findBtn = el => el.tagName === 'BUTTON' ? el : (el.children || []).map(findBtn).find(Boolean);
+  assert.strictEqual(findBtn(pop).textContent, '+ Convo · Mando', 'button shows active target language');
 
-  // Press `a` hotkey while hovering -> saves word + original subtitle sentence + translation + URL
+  // Press `a` -> does NOT save (reserved for YouTube prev subtitle)
   rdoc.fire('keydown', { key: 'a', target: span, preventDefault() {}, stopPropagation() {} });
   await new Promise(r => setTimeout(r, 10));
-  assert.strictEqual(savedCalls.length, 1, 'pressing a saves hovered word');
+  assert.strictEqual(savedCalls.length, 0, 'pressing a does not trigger save');
+
+  // Press `e` hotkey while hovering -> saves word + original subtitle sentence + translation + URL
+  rdoc.fire('keydown', { key: 'e', target: span, preventDefault() {}, stopPropagation() {} });
+  await new Promise(r => setTimeout(r, 10));
+  assert.strictEqual(savedCalls.length, 1, 'pressing e saves hovered word');
   assert.strictEqual(savedCalls[0].word, '沉沦');
   assert.strictEqual(savedCalls[0].language, 'mandarin');
   assert.strictEqual(savedCalls[0].sentence, '我在沉沦的时候暴饮暴食');
   assert.strictEqual(savedCalls[0].translation, 'I binged on food while sinking into despair.');
   assert.strictEqual(savedCalls[0].sourceUrl, 'https://www.youtube.com/watch?v=3alTg3i7sw0');
 
+  // Press `r` -> switches reading & button label & save target to Cantonese
+  rdoc.fire('keydown', { key: 'r', target: span, preventDefault() {}, stopPropagation() {} });
+  assert.strictEqual(findBtn(pop).textContent, '+ Convo · Canto', 'pressing r switches button to Canto');
+
   // Click hovered word -> pins tooltip open with pointerEvents=auto; clicking button saves again
   rdoc.fire('click', { clientX: 20, clientY: 20, target: span, preventDefault() {}, stopPropagation() {} });
   assert.strictEqual(pop.style.pointerEvents, 'auto', 'clicking word pins tooltip so button is clickable');
-  const findBtn = el => el.tagName === 'BUTTON' ? el : (el.children || []).map(findBtn).find(Boolean);
   const btn = findBtn(pop);
   assert.ok(btn, 'tooltip contains a save button');
   btn.dispatch('click');
   await new Promise(r => setTimeout(r, 10));
   assert.strictEqual(savedCalls.length, 2, 'clicking tooltip button calls saveWord');
+  assert.strictEqual(savedCalls[1].language, 'cantonese', 'save follows toggled reading language');
   assert.ok(btn.textContent.includes('Saved'), 'button updates to Saved confirmation');
 
   console.log('PASS — isCJK / toneColor / fwdMatch / accent / syllables / readingFor / lookupIn / attach re-arm / extractSentence / fullscreen save all OK');

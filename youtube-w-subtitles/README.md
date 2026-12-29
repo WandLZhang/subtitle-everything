@@ -73,8 +73,9 @@ console reports no URL captured, set Subtitles/CC → Off → the Chinese track,
 ## When no caption URL is captured (or unified Cantonese + Mandarin): [`script-rendered.js`](script-rendered.js)
 `script-rendered.js` is the unified script for both Cantonese and Mandarin YouTube videos — free videos (manual or ASR) AND purchased/rented titles (Crunchyroll on YouTube). Save it once as a Chrome DevTools Snippet (**Sources → Snippets → New snippet**, then run on any video with **⌘⌥I → ⌘P → `!yt` → Return**) so you never copy-paste per episode.
 
-- **Auto-detects language:** picks `yue` / `zh-HK` (Cantonese, jyutping default) or `zh*` (Mandarin, pinyin default) automatically; press `r` to switch readings.
-- **Saves words to `chinese-convo-live`:** set `CONVO_URL` and `CONVO_TOKEN` (or store `yt-convo-url` and `yt-convo-token` in `localStorage`), hover any Chinese word, and press **`a`** or click **+ Convo Live** inside the tooltip to save the word, original subtitle sentence, English translation, and video link for immediate practice.
+- **Auto-detects language:** picks `yue` / `zh-HK` (Cantonese, jyutping default) or `zh*` (Mandarin, pinyin default) automatically; press `r` to switch both the reading and the Convo Live target language.
+- **Subtitle navigation hotkeys:** press **`a`** (previous subtitle), **`s`** (repeat current subtitle), or **`d`** (next subtitle) to jump the video directly to that subtitle's timestamp (full track preloads enable forward skip; live-mirror fallback supports back/repeat on lines already shown).
+- **Saves words to `chinese-convo-live`:** set `CONVO_URL` and `CONVO_TOKEN` (or store `yt-convo-url` and `yt-convo-token` in `localStorage`), hover any Chinese word, and press **`e`** or click **+ Convo · Canto / Mando** inside the tooltip to save the word, original subtitle sentence, English translation, and video link for immediate practice.
 
 **First it tries to fetch the Chinese track and pre-translate the whole episode**, same as `script.js`. The difference is how it gets the URL: the scripts above wait for the player to request one, which never happens if the track loaded before you ran it. This one borrows it — flips the caption track off and back on through the player API, which forces a fresh request. Both lines then render off one cue list, in sync.
 
