@@ -70,18 +70,13 @@ YouTube). Those don't expose `captionTracks` in the page source, so you can't pr
 way you can a free one — but the player still fetches the track, and the hook catches it. If the
 console reports no URL captured, set Subtitles/CC → Off → the Chinese track, then re-run.
 
-## When no caption URL is captured: [`script-rendered.js`](script-rendered.js)
-Both scripts above wait for the player to request `/api/timedtext` and reuse that signed URL. They
-give up if it never comes.
+## When no caption URL is captured (or unified Cantonese + Mandarin): [`script-rendered.js`](script-rendered.js)
+`script-rendered.js` is the unified script for both Cantonese and Mandarin YouTube videos — free videos (manual or ASR) AND purchased/rented titles (Crunchyroll on YouTube). Save it once as a Chrome DevTools Snippet (**Sources → Snippets → New snippet**, then run on any video with **⌘⌥I → ⌘P → `!yt` → Return**) so you never copy-paste per episode.
 
-`script-rendered.js` takes the best path available. Turn Subtitles/CC on, pick the Chinese track,
-and paste. Set `READING` to `'py'` (Mandarin) or `'jy'` (Cantonese).
+- **Auto-detects language:** picks `yue` / `zh-HK` (Cantonese, jyutping default) or `zh*` (Mandarin, pinyin default) automatically; press `r` to switch readings.
+- **Saves words to `chinese-convo-live`:** set `CONVO_URL` and `CONVO_TOKEN` (or store `yt-convo-url` and `yt-convo-token` in `localStorage`), hover any Chinese word, and press **`a`** or click **+ Convo Live** inside the tooltip to save the word, original subtitle sentence, English translation, and video link for immediate practice.
 
-**First it tries to fetch the Chinese track and pre-translate the whole episode**, same as
-`script.js`. The difference is how it gets the URL: the scripts above wait for the player to
-request one, which never happens if the track loaded before you pasted. This one borrows it —
-flips the caption track off and back on through the player API, which forces a fresh request. Both
-lines then render off one cue list, in sync.
+**First it tries to fetch the Chinese track and pre-translate the whole episode**, same as `script.js`. The difference is how it gets the URL: the scripts above wait for the player to request one, which never happens if the track loaded before you ran it. This one borrows it — flips the caption track off and back on through the player API, which forces a fresh request. Both lines then render off one cue list, in sync.
 
 **If no track can be fetched**, it falls back to mirroring the captions YouTube draws and
 translating one line at a time. That always works, but it can't start until the line is on screen,
