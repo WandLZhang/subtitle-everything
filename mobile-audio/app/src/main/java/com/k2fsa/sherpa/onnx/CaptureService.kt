@@ -338,6 +338,7 @@ class CaptureService : Service() {
         running = false
         try { liveClient?.stop() } catch (_: Exception) {}
         liveClient = null
+        try { overlay?.hide() } catch (_: Exception) {}
         scope.cancel()
         super.onDestroy()
     }

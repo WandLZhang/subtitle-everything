@@ -18,7 +18,7 @@ object ConvoLiveClient {
     val defaultClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
+            .readTimeout(45, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .build()
     }
@@ -91,6 +91,10 @@ object ConvoLiveClient {
         }
         return try {
             val data = JSONObject(body)
+            if (!data.optBoolean("success", false)) {
+                val msg = data.optString("error", "").trim().ifBlank { "Unexpected response" }
+                return SaveResult.Error(msg, httpStatus = httpStatus)
+            }
             if (data.optBoolean("needsConfirm", false)) {
                 val arr = data.optJSONArray("matches")
                 val matches = ArrayList<NearMatch>()
@@ -105,15 +109,20 @@ object ConvoLiveClient {
                         }
                     }
                 }
-                if (matches.isNotEmpty()) {
-                    return SaveResult.NeedsConfirm(
-                        simplified = data.optString("simplified", "").trim(),
-                        matches = matches,
-                    )
+                if (matches.isEmpty()) {
+                    return SaveResult.Error("Unexpected response", httpStatus = httpStatus)
                 }
+                return SaveResult.NeedsConfirm(
+                    simplified = data.optString("simplified", "").trim(),
+                    matches = matches,
+                )
+            }
+            val docId = data.optString("id", "").trim()
+            if (docId.isEmpty()) {
+                return SaveResult.Error("Unexpected response", httpStatus = httpStatus)
             }
             SaveResult.Saved(
-                id = data.optString("id", "").trim(),
+                id = docId,
                 simplified = data.optString("simplified", "").trim(),
                 created = data.optBoolean("created", true),
                 updatedExisting = data.optBoolean("updatedExisting", false),
@@ -146,16 +155,20 @@ object ConvoLiveClient {
         val payloadJson = buildPayloadJson(req)
         log("Convo Live save request: url=$cleanUrl payload=$payloadJson")
 
+        val builder = try {
+            Request.Builder().url(cleanUrl)
+        } catch (e: Exception) {
+            log("Convo Live save URL parse failed: ${e.message}")
+            return SaveResult.Error("Invalid Convo URL")
+        }
         val httpReq = try {
-            Request.Builder()
-                .url(cleanUrl)
+            builder
                 .header("Authorization", "Bearer $cleanToken")
                 .post(payloadJson.toRequestBody(JSON_MEDIA))
                 .build()
         } catch (e: Exception) {
-            val msg = "Invalid Convo URL"
-            log("Convo Live save request build failed: ${e.message}")
-            return SaveResult.Error(msg)
+            log("Convo Live save header build failed: ${e.message}")
+            return SaveResult.Error("Invalid Convo token")
         }
 
         return try {
@@ -168,7 +181,7 @@ object ConvoLiveClient {
         } catch (e: Exception) {
             val detail = e.message ?: e.javaClass.simpleName
             log("Convo Live save network error: $detail")
-            SaveResult.Error("Network error: $detail")
+            SaveResult.Error("Network error")
         }
     }
 }

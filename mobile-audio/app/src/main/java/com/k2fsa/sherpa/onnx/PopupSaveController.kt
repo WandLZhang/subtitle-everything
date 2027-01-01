@@ -30,6 +30,7 @@ class PopupSaveController(
     private var currentItem: PopupItem? = null
     private var currentTargetLang: String? = null
     private var pendingForce = false
+    private var failedMatch: ConvoLiveClient.NearMatch? = null
     private var busy = false
     private var matches: List<ConvoLiveClient.NearMatch> = emptyList()
 
@@ -38,6 +39,7 @@ class PopupSaveController(
         currentItem = item
         currentTargetLang = ConvoLiveClient.targetLanguage(item.listeningLang)
         pendingForce = false
+        failedMatch = null
         busy = false
         matches = emptyList()
 
@@ -62,24 +64,33 @@ class PopupSaveController(
         currentItem = null
         currentTargetLang = null
         pendingForce = false
+        failedMatch = null
         busy = false
         matches = emptyList()
     }
 
     fun onPrimaryTap() {
-        send(force = pendingForce, targetDocId = "", matchWord = "")
+        val retry = failedMatch
+        if (retry != null) {
+            send(force = false, targetMatch = retry)
+        } else {
+            send(force = pendingForce, targetMatch = null)
+        }
     }
 
     fun onUseMatch(match: ConvoLiveClient.NearMatch) {
-        send(force = false, targetDocId = match.id, matchWord = match.simplified)
+        send(force = false, targetMatch = match)
     }
 
-    private fun send(force: Boolean, targetDocId: String, matchWord: String) {
+    private fun send(force: Boolean, targetMatch: ConvoLiveClient.NearMatch?) {
         if (busy) return
         val item = currentItem ?: return
         val lang = currentTargetLang ?: return
         val mySeq = ++seq
         busy = true
+        failedMatch = null
+        val targetDocId = targetMatch?.id.orEmpty()
+        val matchWord = targetMatch?.simplified.orEmpty()
         emit(UiState(visible = true, buttonLabel = "Saving…", tone = Tone.IDLE, busy = true, matches = matches))
 
         val req = ConvoLiveClient.SaveRequest(
@@ -96,6 +107,7 @@ class PopupSaveController(
             when (result) {
                 is ConvoLiveClient.SaveResult.NeedsConfirm -> {
                     pendingForce = true
+                    failedMatch = null
                     matches = result.matches
                     emit(
                         UiState(
@@ -110,6 +122,7 @@ class PopupSaveController(
 
                 is ConvoLiveClient.SaveResult.Saved -> {
                     pendingForce = false
+                    failedMatch = null
                     matches = emptyList()
                     val label = if (targetDocId.isNotBlank()) {
                         val w = result.simplified.ifBlank { matchWord }
@@ -123,6 +136,7 @@ class PopupSaveController(
                 }
 
                 is ConvoLiveClient.SaveResult.Error -> {
+                    failedMatch = targetMatch
                     emit(
                         UiState(
                             visible = true,

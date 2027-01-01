@@ -24,4 +24,11 @@ object Prefs {
     // transcription engine: "local" (on-device SenseVoice) or "gemini" (Gemini Transcribe Live 1)
     fun engine(c: Context): String = sp(c).getString("engine", "local")!!
     fun setEngine(c: Context, v: String) = sp(c).edit().putString("engine", v).apply()
+
+    // Chinese Convo Live add_vocab endpoint + bearer token (optional; configured in Settings)
+    fun convoUrl(c: Context): String = sp(c).getString("convo_url", "")!!.trim()
+    fun setConvoUrl(c: Context, v: String) = sp(c).edit().putString("convo_url", v.trim()).apply()
+
+    fun convoToken(c: Context): String = sp(c).getString("convo_token", "")!!.trim()
+    fun setConvoToken(c: Context, v: String) = sp(c).edit().putString("convo_token", v.trim()).apply()
 }

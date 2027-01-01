@@ -21,7 +21,7 @@ Cantonese/these languages; Live Transcribe is mic-only. This fills that gap.
 3. Launch **Subtitle Everything**, grant **microphone** + **notifications**, and **Display over
    other apps** when asked.
 4. Tap **Start captions** → accept the **screen/audio capture** prompt (that's how Android exposes
-   internal audio). First run downloads the model (~230 MB — use Wi-Fi).
+   internal audio). First run downloads the model (about 230 MB — use Wi-Fi).
 5. Play a podcast / hkanime. Captions float on top. **Drag** by the top handle; **tap a word** for
    its reading + meaning. Toggle **Jyutping/Pinyin** and the **English line** (needs a key) in the app.
 
@@ -35,6 +35,7 @@ same public GCS blob as the webplayer tool. English (optional) is **Gemini flash
 ## Settings
 - **Transcription engine** — **On-device (SenseVoice)** is the free offline default; **Cloud live (Gemini Transcribe Live 1)** streams word-by-word captions over WebSocket directly from your Gemini API key (native HK traditional, fixes `系`, handles English code-switching, auto-resumes past 10 min).
 - **Gemini API key** — enables the English line and/or Cloud live captions ([AI Studio key](https://aistudio.google.com/apikey)); stored locally, never leaves the device except to Google.
+- **Chinese Convo Live (URL + bearer token)** — optional. Enables the **`+ Convo · Canto/Mando`** pill inside the dictionary popup to queue a tapped word and its subtitle line as the next review item (with close-match confirmation before creating a duplicate).
 - **Show English translation** — on/off.
 - **Reading** — Jyutping (default) or Pinyin.
 
@@ -50,7 +51,7 @@ does this on every push and publishes the APK to the `mobile-audio-latest` relea
 ## Known limitations (v0.1)
 - **Capture is per-app**: works for podcast apps, browsers (hkanime), YouTube; DRM-protected apps
   (some music services) opt out of capture → silence.
-- SenseVoice is **non-streaming**: captions appear per utterance (~1–2 s behind), not word-by-word.
+- SenseVoice is **non-streaming**: captions appear per utterance (about 1–2 s behind), not word-by-word.
 - OpenCC `s2t` handles most chars; a few HK-specific colloquial glyphs may differ.
 - Tap-dictionary needs the caption word to match a dict entry (post-OpenCC); rare misses possible.
 - Untested edge cases (rotation, long sessions) — this is a first end-to-end build.

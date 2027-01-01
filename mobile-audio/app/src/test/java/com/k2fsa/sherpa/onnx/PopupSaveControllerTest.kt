@@ -186,4 +186,30 @@ class PopupSaveControllerTest {
         assertEquals(2, calls.size)
         assertEquals("Saving…", states.last().buttonLabel)
     }
+
+    @Test
+    fun retryingAfterFailedUseMatchRetriesThatMatchInsteadOfForceCreating() {
+        val calls = ArrayList<Pair<ConvoLiveClient.SaveRequest, (ConvoLiveClient.SaveResult) -> Unit>>()
+        val states = ArrayList<PopupSaveController.UiState>()
+        val ctrl = PopupSaveController(
+            dispatch = { req, cb -> calls.add(req to cb) },
+            onState = { states.add(it) },
+        )
+        val match = ConvoLiveClient.NearMatch("doc-1", "完备", "morphological variant")
+
+        ctrl.open(PopupSaveController.PopupItem("完備性", "zh", "系统的完备性", ""))
+        ctrl.onPrimaryTap()
+        calls[0].second(ConvoLiveClient.SaveResult.NeedsConfirm("完备性", listOf(match)))
+
+        ctrl.onUseMatch(match)
+        calls[1].second(ConvoLiveClient.SaveResult.Error("Network error"))
+        assertEquals("Network error", states.last().buttonLabel)
+        assertEquals(PopupSaveController.Tone.ERR, states.last().tone)
+
+        // Tapping the error pill retries the failed Use action instead of force-creating a duplicate.
+        ctrl.onPrimaryTap()
+        assertEquals(3, calls.size)
+        assertEquals("doc-1", calls[2].first.targetDocId)
+        assertFalse(calls[2].first.force)
+    }
 }

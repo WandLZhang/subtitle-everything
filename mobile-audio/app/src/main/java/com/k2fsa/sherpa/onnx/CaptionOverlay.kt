@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.text.Spannable
@@ -11,10 +12,12 @@ import android.text.SpannableString
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextPaint
+import android.text.TextUtils
 import android.text.method.LinkMovementMethod
 import android.text.style.ClickableSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -22,11 +25,21 @@ import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
-/** ScrollView capped at maxPx tall; grows with content, then scrolls. */
-private class MaxHeightScrollView(context: Context, private val maxPx: Int) : ScrollView(context) {
+/** ScrollView capped at a fraction of live screen height and parent heightSpec. */
+private class MaxHeightScrollView(context: Context, private val maxFraction: Float) : ScrollView(context) {
     override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-        super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(maxPx, MeasureSpec.AT_MOST))
+        val fracPx = (resources.displayMetrics.heightPixels * maxFraction).toInt().coerceAtLeast(1)
+        val mode = MeasureSpec.getMode(heightSpec)
+        val capped = if (mode == MeasureSpec.AT_MOST || mode == MeasureSpec.EXACTLY) {
+            minOf(fracPx, MeasureSpec.getSize(heightSpec))
+        } else {
+            fracPx
+        }
+        super.onMeasure(widthSpec, MeasureSpec.makeMeasureSpec(capped, MeasureSpec.AT_MOST))
     }
 }
 
@@ -87,12 +100,44 @@ class CaptionOverlay(private val ctx: Context) {
     private lateinit var handle: TextView
     private lateinit var scroll: MaxHeightScrollView
     private lateinit var container: LinearLayout
-    private lateinit var popup: TextView
+    private lateinit var popupCard: LinearLayout
+    private lateinit var popupBodyScroll: MaxHeightScrollView
+    private lateinit var popupBody: TextView
+    private lateinit var nearBox: LinearLayout
+    private lateinit var popupFooter: LinearLayout
+    private lateinit var saveBtn: TextView
     private lateinit var params: WindowManager.LayoutParams
     private var shown = false
+    private var saveExec: ExecutorService? = null
 
-    private var reading = "jyut"
-    private var lang = "yue"
+    private val saveController = PopupSaveController(
+        dispatch = { req, cb ->
+            val exec = saveExec
+            if (exec == null || exec.isShutdown) {
+                main.post { cb(ConvoLiveClient.SaveResult.Error("Overlay closed")) }
+                return@PopupSaveController
+            }
+            val url = Prefs.convoUrl(ctx)
+            val token = Prefs.convoToken(ctx)
+            try {
+                exec.execute {
+                    val res = ConvoLiveClient.save(
+                        url = url,
+                        token = token,
+                        req = req,
+                        log = { msg -> Log.i("mobile-audio", msg) },
+                    )
+                    main.post { cb(res) }
+                }
+            } catch (_: RejectedExecutionException) {
+                main.post { cb(ConvoLiveClient.SaveResult.Error("Overlay closed")) }
+            }
+        },
+        onState = { state -> renderSaveState(state) },
+    )
+
+    @Volatile private var reading = "jyut"
+    @Volatile private var lang = "yue"
     private var seq = 0
     private var autoScroll = true
     private var currentZh: TextView? = null
@@ -125,8 +170,20 @@ class CaptionOverlay(private val ctx: Context) {
     fun setReading(r: String) { reading = r }
     fun setLang(l: String) { lang = l }
 
+    private fun dp(v: Int): Int = (v * ctx.resources.displayMetrics.density).toInt()
+
+    private fun roundedBg(colorHex: String, radiusDp: Float): GradientDrawable =
+        GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = radiusDp * ctx.resources.displayMetrics.density
+            setColor(Color.parseColor(colorHex))
+        }
+
     fun show() {
         if (shown) return
+        saveExec = Executors.newCachedThreadPool { r ->
+            Thread(r, "convo-save").apply { isDaemon = true }
+        }
         root = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#CC000000"))
@@ -138,20 +195,76 @@ class CaptionOverlay(private val ctx: Context) {
             setTextColor(Color.parseColor("#9AA0A6"))
             setPadding(0, 0, 0, 6)
         }
-        val maxPx = (ctx.resources.displayMetrics.heightPixels * 0.42).toInt()
-        scroll = MaxHeightScrollView(ctx, maxPx).apply { isVerticalScrollBarEnabled = true }
+        scroll = MaxHeightScrollView(ctx, 0.36f).apply { isVerticalScrollBarEnabled = true }
         container = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         scroll.addView(container)
-        popup = TextView(ctx).apply {
+
+        popupBody = TextView(ctx).apply {
             textSize = 15f
             setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#F21A1C22"))
-            setPadding(22, 14, 22, 14)
+        }
+        popupBodyScroll = MaxHeightScrollView(ctx, 0.20f).apply {
+            isVerticalScrollBarEnabled = true
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            addView(popupBody)
+        }
+        val closeBtn = TextView(ctx).apply {
+            text = "×"
+            textSize = 20f
+            setTextColor(Color.parseColor("#9AA0A6"))
+            setPadding(dp(14), dp(2), dp(4), dp(8))
+            setOnClickListener { hidePopup() }
+        }
+        val topRow = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.TOP
+            addView(popupBodyScroll)
+            addView(closeBtn)
+        }
+        nearBox = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#1AFFD479", 9f)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+            visibility = View.GONE
+        }
+        saveBtn = TextView(ctx).apply {
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            setOnClickListener { saveController.onPrimaryTap() }
+        }
+        popupFooter = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+            addView(saveBtn)
+            visibility = View.GONE
+        }
+        popupCard = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundedBg("#F21A1C22", 12f)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(8) }
+            addView(topRow)
+            addView(nearBox)
+            addView(popupFooter)
             visibility = View.GONE
         }
         root.addView(handle)
         root.addView(scroll)
-        root.addView(popup)
+        root.addView(popupCard)
 
         scroll.setOnScrollChangeListener { _, _, y, _, _ ->
             autoScroll = y + scroll.height >= container.height - 12
@@ -239,7 +352,93 @@ class CaptionOverlay(private val ctx: Context) {
     }
 
     fun hide() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            main.post { hide() }
+            return
+        }
+        saveController.dismiss()
+        saveExec?.shutdownNow()
+        saveExec = null
         if (shown) { try { wm.removeView(root) } catch (e: Exception) {}; shown = false }
+    }
+
+    private fun hidePopup() {
+        saveController.dismiss()
+        if (shown) popupCard.visibility = View.GONE
+    }
+
+    private fun englishFor(zhView: View): String =
+        committed.values.firstOrNull { it.zh === zhView }?.en?.text?.toString()?.trim().orEmpty()
+
+    private fun renderSaveState(state: PopupSaveController.UiState) {
+        if (!shown) return
+        if (!state.visible) {
+            popupFooter.visibility = View.GONE
+            nearBox.visibility = View.GONE
+            return
+        }
+        popupFooter.visibility = View.VISIBLE
+        saveBtn.text = state.buttonLabel
+        saveBtn.isEnabled = !state.busy
+        val (bgHex, fgHex) = when (state.tone) {
+            PopupSaveController.Tone.OK -> "#336CD07F" to "#6CD07F"
+            PopupSaveController.Tone.WARN -> "#38FFD479" to "#FFD479"
+            PopupSaveController.Tone.ERR -> "#33F2807A" to "#F2807A"
+            PopupSaveController.Tone.IDLE -> "#2E7FD7FF" to "#7FD7FF"
+        }
+        saveBtn.background = roundedBg(bgHex, 999f)
+        saveBtn.setTextColor(Color.parseColor(fgHex))
+
+        nearBox.removeAllViews()
+        if (state.matches.isEmpty()) {
+            nearBox.visibility = View.GONE
+            return
+        }
+        nearBox.visibility = View.VISIBLE
+        nearBox.addView(TextView(ctx).apply {
+            text = "Close match in Convo Live"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#FFD479"))
+            setPadding(0, 0, 0, dp(4))
+        })
+        for (hit in state.matches) {
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(3), 0, dp(3))
+            }
+            val info = SpannableStringBuilder().apply {
+                val ws = length
+                append(hit.simplified)
+                setSpan(StyleSpan(Typeface.BOLD), ws, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ForegroundColorSpan(Color.parseColor("#E8EAED")), ws, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                if (hit.reason.isNotBlank()) {
+                    val rs = length
+                    append(" · ").append(hit.reason)
+                    setSpan(ForegroundColorSpan(Color.parseColor("#9AA0A6")), rs, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+            }
+            val infoView = TextView(ctx).apply {
+                text = info
+                textSize = 13f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    .apply { marginEnd = dp(8) }
+            }
+            val useBtn = TextView(ctx).apply {
+                text = "Use"
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#7FD7FF"))
+                background = roundedBg("#2E7FD7FF", 999f)
+                setPadding(dp(12), dp(5), dp(12), dp(5))
+                isEnabled = !state.busy
+                setOnClickListener { saveController.onUseMatch(hit) }
+            }
+            row.addView(infoView)
+            row.addView(useBtn)
+            nearBox.addView(row)
+        }
     }
 
     private fun prune() {
@@ -265,7 +464,10 @@ class CaptionOverlay(private val ctx: Context) {
                 val start = i; val end = i + n
                 val word = text.substring(start, end)
                 sb.setSpan(object : ClickableSpan() {
-                    override fun onClick(w: View) = showPopup(word)
+                    override fun onClick(w: View) {
+                        val line = (w as? TextView)?.text?.toString()?.trim().orEmpty().ifBlank { text }
+                        showPopup(word, sentence = line, translation = englishFor(w))
+                    }
                     override fun updateDrawState(ds: TextPaint) { ds.isUnderlineText = false }
                 }, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 i = end
@@ -283,9 +485,9 @@ class CaptionOverlay(private val ctx: Context) {
         return Color.parseColor(hex)
     }
 
-    private fun showPopup(word: String) {
+    private fun showPopup(word: String, sentence: String, translation: String) {
         val entries = Dict.lookup(word)
-        if (entries.isEmpty()) { popup.visibility = View.GONE; return }
+        if (entries.isEmpty()) { hidePopup(); return }
         val sb = SpannableStringBuilder()
         val hs = sb.length
         sb.append(word)
@@ -323,8 +525,10 @@ class CaptionOverlay(private val ctx: Context) {
             }
             sb.append("  ").append(e.defs.take(3).joinToString("; "))
         }
-        popup.text = sb
-        popup.visibility = View.VISIBLE
+        popupBody.text = sb
+        popupBodyScroll.scrollTo(0, 0)
+        saveController.open(PopupSaveController.PopupItem(word, lang, sentence, translation))
+        popupCard.visibility = View.VISIBLE
     }
 
     // ---- Japanese: kuromoji pre-segmented rendering ----
@@ -396,7 +600,9 @@ class CaptionOverlay(private val ctx: Context) {
             sb.append(e.defs.take(3).joinToString("; "))
         }
         if (entries.isEmpty() && pg == null) sb.append("\n(no dictionary entry)")
-        popup.text = sb
-        popup.visibility = View.VISIBLE
+        popupBody.text = sb
+        popupBodyScroll.scrollTo(0, 0)
+        saveController.open(PopupSaveController.PopupItem(seg.base, "ja", "", ""))
+        popupCard.visibility = View.VISIBLE
     }
 }

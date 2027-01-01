@@ -28,6 +28,8 @@ import kotlinx.coroutines.withContext
 class MainActivity : AppCompatActivity() {
     private lateinit var status: TextView
     private lateinit var keyEdit: EditText
+    private lateinit var convoUrlEdit: EditText
+    private lateinit var convoTokenEdit: EditText
     private lateinit var englishCheck: CheckBox
     private lateinit var jyutRadio: RadioButton
     private lateinit var pinyinRadio: RadioButton
@@ -58,6 +60,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(R.layout.activity_main)
         status = findViewById(R.id.status)
         keyEdit = findViewById(R.id.gemini_key)
+        convoUrlEdit = findViewById(R.id.convo_url)
+        convoTokenEdit = findViewById(R.id.convo_token)
         englishCheck = findViewById(R.id.english_enabled)
         jyutRadio = findViewById(R.id.reading_jyut)
         pinyinRadio = findViewById(R.id.reading_pinyin)
@@ -68,6 +72,8 @@ class MainActivity : AppCompatActivity() {
         engineGemini = findViewById(R.id.engine_gemini)
 
         keyEdit.setText(Prefs.geminiKey(this))
+        convoUrlEdit.setText(Prefs.convoUrl(this))
+        convoTokenEdit.setText(Prefs.convoToken(this))
         englishCheck.isChecked = Prefs.english(this)
         if (Prefs.reading(this) == "pinyin") pinyinRadio.isChecked = true else jyutRadio.isChecked = true
         when (Prefs.lang(this)) {
@@ -86,10 +92,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun saveSettings() {
         Prefs.setGeminiKey(this, keyEdit.text.toString())
+        Prefs.setConvoUrl(this, convoUrlEdit.text.toString())
+        Prefs.setConvoToken(this, convoTokenEdit.text.toString())
         Prefs.setEnglish(this, englishCheck.isChecked)
         Prefs.setReading(this, if (pinyinRadio.isChecked) "pinyin" else "jyut")
         Prefs.setLang(this, when { langZh.isChecked -> "zh"; langJa.isChecked -> "ja"; else -> "yue" })
         Prefs.setEngine(this, if (engineGemini.isChecked) "gemini" else "local")
+    }
+
+    override fun onPause() {
+        super.onPause()
+        saveSettings()
     }
 
     private fun requestBasicPermissions() {

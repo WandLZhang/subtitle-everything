@@ -227,7 +227,42 @@ class ConvoLiveClientTest {
 
         // Server is shut down -> connection refused / network failure
         val netErr = ConvoLiveClient.save(url, "tok", req)
-        assertTrue("expected Error on closed server, got $netErr", netErr is ConvoLiveClient.SaveResult.Error)
-        assertTrue((netErr as ConvoLiveClient.SaveResult.Error).message.startsWith("Network error"))
+        assertEquals(ConvoLiveClient.SaveResult.Error("Network error"), netErr)
+    }
+
+    @Test
+    fun rejects200JsonMissingSuccessOrIdOrEmptyNearMatches() {
+        assertEquals(
+            ConvoLiveClient.SaveResult.Error("bad request", httpStatus = 200),
+            ConvoLiveClient.parseResponse(200, """{"success":false,"error":"bad request"}"""),
+        )
+        assertEquals(
+            ConvoLiveClient.SaveResult.Error("Unexpected response", httpStatus = 200),
+            ConvoLiveClient.parseResponse(200, """{}"""),
+        )
+        assertEquals(
+            ConvoLiveClient.SaveResult.Error("Unexpected response", httpStatus = 200),
+            ConvoLiveClient.parseResponse(200, """{"success":true,"simplified":"冬瓜"}"""),
+        )
+        assertEquals(
+            ConvoLiveClient.SaveResult.Error("Unexpected response", httpStatus = 200),
+            ConvoLiveClient.parseResponse(
+                200,
+                """{"success":true,"needsConfirm":true,"created":false,"simplified":"完备性","matches":[]}""",
+            ),
+        )
+    }
+
+    @Test
+    fun distinguishesInvalidUrlFromInvalidTokenHeader() {
+        val req = ConvoLiveClient.SaveRequest(word = "冬瓜", language = "cantonese", sentence = "煲冬瓜湯")
+        assertEquals(
+            ConvoLiveClient.SaveResult.Error("Invalid Convo URL"),
+            ConvoLiveClient.save("not a url", "valid-tok", req),
+        )
+        assertEquals(
+            ConvoLiveClient.SaveResult.Error("Invalid Convo token"),
+            ConvoLiveClient.save("https://example.com/add", "bad\ntoken", req),
+        )
     }
 }
